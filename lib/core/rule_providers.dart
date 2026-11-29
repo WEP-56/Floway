@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 import 'profile.dart';
+import 'operation_cancellation.dart';
 
 const maxProviderBytes = 16 * 1024 * 1024;
 const maxProviderCount = 32;
@@ -37,7 +38,9 @@ class RuleProviderStore {
     String text, {
     Future<String> Function(Uri uri)? fetch,
     Duration timeout = const Duration(seconds: 60),
+    OperationCancellation? cancellation,
   }) async {
+    cancellation?.check();
     requireConfig(_sourceId.hasMatch(sourceId), '配置标识无效');
     final trimmed = text.trim().replaceFirst('\uFEFF', '');
     await root.create(recursive: true);
@@ -70,7 +73,10 @@ class RuleProviderStore {
       }
     }
     for (final name in used) {
-      requireConfig(providers.containsKey(name), '规则集 $name 未在 rule-providers 中定义');
+      requireConfig(
+        providers.containsKey(name),
+        '规则集 $name 未在 rule-providers 中定义',
+      );
     }
     final entries = <Map<String, Object?>>[];
     for (final name in used) {
@@ -95,11 +101,20 @@ class RuleProviderStore {
             uri.host.isNotEmpty,
         '规则集 $name 的 url 无效',
       );
-      final body = await (fetch ?? _download)(uri!).timeout(timeout);
+      final body = await (fetch != null
+          ? fetch(uri!).timeout(timeout)
+          : _download(uri!, cancellation: cancellation, timeout: timeout));
+      cancellation?.check();
       requireConfig(body.trim().isNotEmpty, '规则集 $name 内容为空');
       final bytes = utf8.encode(body).length;
       requireConfig(bytes <= maxProviderBytes, '规则集 $name 超过大小上限');
-      final file = '$sourceId-${_slug(name)}.txt';
+      // A failed update can restart the previous snapshot. Keep its payload
+      // immutable until that snapshot is no longer referenced.
+      final digest = sha256
+          .convert(utf8.encode(body))
+          .toString()
+          .substring(0, 16);
+      final file = '$sourceId-${_slug(name)}-$digest.txt';
       await _write(p.join(root.path, file), body);
       entries.add({
         'name': name,
@@ -108,6 +123,7 @@ class RuleProviderStore {
         'bytes': bytes,
       });
     }
+    cancellation?.check();
     await _publish(sourceId, entries);
   }
 
@@ -139,20 +155,22 @@ class RuleProviderStore {
     await source.delete();
   }
 
-  Future<void> _publish(String sourceId, List<Map<String, Object?>> entries) async {
-    final encoded = const JsonEncoder.withIndent('  ').convert({
-      'providers': entries,
-    });
+  Future<void> _publish(
+    String sourceId,
+    List<Map<String, Object?>> entries,
+  ) async {
+    final encoded = const JsonEncoder.withIndent('  ')
+        .convert({'providers': entries});
     await _write(manifest(sourceId).path, encoded);
     await _write(index.path, encoded);
   }
 
   Future<void> _write(String path, String body) async {
-    final temporary = File('$path.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    final temporary = File(
+      '$path.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
     try {
       await temporary.writeAsString(body, flush: true);
-      final target = File(path);
-      if (await target.exists()) await target.delete();
       await temporary.rename(path);
     } finally {
       if (await temporary.exists()) await temporary.delete();
@@ -165,28 +183,41 @@ class RuleProviderStore {
     return '${safe.length > 40 ? safe.substring(0, 40) : safe}-$digest';
   }
 
-  Future<String> _download(Uri uri) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  Future<String> _download(
+    Uri uri, {
+    OperationCancellation? cancellation,
+    required Duration timeout,
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    final unsubscribe = cancellation?.onCancel(() => client.close(force: true));
     try {
-      final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'FLVPcore/0.1 rule-provider');
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        throw ConfigurationException('规则集下载失败：HTTP ${response.statusCode}');
-      }
-      final bytes = <int>[];
-      await for (final chunk in response) {
-        bytes.addAll(chunk);
-        if (bytes.length > maxProviderBytes) {
-          throw const ConfigurationException('规则集超过大小上限，已中止下载');
+      return await (() async {
+        final request = await client.getUrl(uri);
+        request.headers.set(
+          HttpHeaders.userAgentHeader,
+          'FLVPcore/0.1 rule-provider',
+        );
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.ok) {
+          throw ConfigurationException('规则集下载失败：HTTP ${response.statusCode}');
         }
-      }
-      return utf8.decode(bytes, allowMalformed: true);
+        final bytes = <int>[];
+        await for (final chunk in response) {
+          bytes.addAll(chunk);
+          if (bytes.length > maxProviderBytes) {
+            throw const ConfigurationException('规则集超过大小上限，已中止下载');
+          }
+        }
+        return utf8.decode(bytes, allowMalformed: true);
+      })().timeout(timeout);
     } on ConfigurationException {
       rethrow;
     } on Object catch (error) {
+      cancellation?.check();
       throw ConfigurationException('规则集下载失败：${error.runtimeType}');
     } finally {
+      unsubscribe?.call();
       client.close(force: true);
     }
   }

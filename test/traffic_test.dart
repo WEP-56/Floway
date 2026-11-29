@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/traffic.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/traffic.dart';
 
 CoreStatus running(int generation, int upload, int download) => CoreStatus(
   state: CoreState.running,

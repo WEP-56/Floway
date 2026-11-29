@@ -3,9 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:flvpcore/ui/app.dart';
-import 'package:flvpcore/ui/design/accents.dart';
-import 'package:flvpcore/ui/nav.dart';
+import 'package:floway/ui/app.dart';
+import 'package:floway/ui/design/accents.dart';
+import 'package:floway/ui/nav.dart';
 
 import 'capture.dart';
 

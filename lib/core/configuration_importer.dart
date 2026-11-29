@@ -2,13 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'operation_cancellation.dart';
+
 import 'package:uuid/uuid.dart';
 import 'package:yaml/yaml.dart';
+import 'package:punycoder/punycoder.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unicode;
 
 import 'configuration_library.dart';
 import 'compiler.dart';
 import 'profile.dart';
 import 'share_link.dart';
+import 'subscription_info.dart';
 
 const maxImportBytes = 1024 * 1024;
 
@@ -73,75 +78,80 @@ class ConfigurationImporter {
       for (var i = 0; i < (proxies as List).length; i++) {
         final item = proxies[i];
         try {
-        requireConfig(item is Map, '第 ${i + 1} 个节点必须是对象');
-        requireConfig(
-          item['name'] is String &&
-              item['server'] is String &&
-              item['port'] is int,
-          '第 ${i + 1} 个节点字段类型无效',
-        );
-        final protocol = enumValue(
-          NodeProtocol.values,
-          item['type'],
-          '第 ${i + 1} 个节点协议',
-        );
-        // Normalize YAML into plain JSON before typed parsing. Never copy raw
-        // fields into a compiled configuration.
-        final parameters = jsonDecode(jsonEncode(item)) as Map<String, dynamic>;
-        for (final key in ['name', 'type', 'server', 'port']) {
-          parameters.remove(key);
-        }
-        if (parameters.containsKey('servername')) {
+          requireConfig(item is Map, '第 ${i + 1} 个节点必须是对象');
           requireConfig(
-            !parameters.containsKey('sni'),
-            '第 ${i + 1} 个节点含重复 SNI 字段',
+            item['name'] is String &&
+                item['server'] is String &&
+                item['port'] is int,
+            '第 ${i + 1} 个节点字段类型无效',
           );
-          parameters['sni'] = parameters.remove('servername');
-        }
-        const tlsImplied = {
-          NodeProtocol.trojan,
-          NodeProtocol.anytls,
-          NodeProtocol.hysteria,
-          NodeProtocol.hysteria2,
-        };
-        if (parameters['tls'] != true && !tlsImplied.contains(protocol)) {
-          // 未启用 TLS 时 sni/alpn 不生效，Clash 也只会在 TLS 下使用它们。
-          for (final key in [
-            'sni',
-            'alpn',
-            'client-fingerprint',
-            'skip-cert-verify',
-            'reality-opts',
-          ]) {
+          final protocol = enumValue(
+            NodeProtocol.values,
+            item['type'],
+            '第 ${i + 1} 个节点协议',
+          );
+          // Normalize YAML into plain JSON before typed parsing. Never copy raw
+          // fields into a compiled configuration.
+          final parameters =
+              jsonDecode(jsonEncode(item)) as Map<String, dynamic>;
+          for (final key in ['name', 'type', 'server', 'port']) {
             parameters.remove(key);
           }
-        }
-        if (protocol == NodeProtocol.hysteria) {
-          for (final key in ['up', 'down']) {
-            if (parameters[key] is String) {
-              final match = RegExp(
-                r'^(\d+)\s*(?:Mbps)?$',
-                caseSensitive: false,
-              ).firstMatch(parameters[key] as String);
-              requireConfig(match != null, 'Hysteria 速率须使用整数 Mbps');
-              parameters[key] = int.parse(match!.group(1)!);
+          // YAML `flow:` and JSON null denote an absent optional setting.
+          // Required credentials are still checked by NodeOptions.validate.
+          parameters.removeWhere((_, value) => value == null);
+          if (parameters['flow'] == '') parameters.remove('flow');
+          if (parameters.containsKey('servername')) {
+            requireConfig(
+              !parameters.containsKey('sni'),
+              '第 ${i + 1} 个节点含重复 SNI 字段',
+            );
+            parameters['sni'] = parameters.remove('servername');
+          }
+          const tlsImplied = {
+            NodeProtocol.trojan,
+            NodeProtocol.anytls,
+            NodeProtocol.hysteria,
+            NodeProtocol.hysteria2,
+          };
+          if (parameters['tls'] != true && !tlsImplied.contains(protocol)) {
+            // 未启用 TLS 时 sni/alpn 不生效，Clash 也只会在 TLS 下使用它们。
+            for (final key in [
+              'sni',
+              'alpn',
+              'client-fingerprint',
+              'skip-cert-verify',
+              'reality-opts',
+            ]) {
+              parameters.remove(key);
             }
           }
-        }
-        final node = ProxyNode(
-          id: const Uuid().v4(),
-          displayName: item['name'] as String,
-          protocol: protocol,
-          server: item['server'] as String,
-          port: item['port'] as int,
-          options: NodeOptions.fromJson(
-            parameters,
-            warn: warnings?.add,
+          if (protocol == NodeProtocol.hysteria) {
+            for (final key in ['up', 'down']) {
+              if (parameters[key] is String) {
+                final match = RegExp(
+                  r'^(\d+)\s*(?:Mbps)?$',
+                  caseSensitive: false,
+                ).firstMatch(parameters[key] as String);
+                requireConfig(match != null, 'Hysteria 速率须使用整数 Mbps');
+                parameters[key] = int.parse(match!.group(1)!);
+              }
+            }
+          }
+          final node = ProxyNode(
+            id: const Uuid().v4(),
+            displayName: item['name'] as String,
             protocol: protocol,
-          ),
-        );
-        node.validate();
-        nodes.add(node);
+            server: item['server'] as String,
+            port: item['port'] as int,
+            options: NodeOptions.fromJson(
+              parameters,
+              warn: warnings?.add,
+              protocol: protocol,
+            ),
+          );
+          node.validate();
+          nodes.add(node);
         } on ConfigurationException catch (error) {
           final label = item is Map && item['name'] is String
               ? item['name'] as String
@@ -366,7 +376,8 @@ class ConfigurationImporter {
         warnings?.add('策略组 ${group.displayName} 没有可用成员，已跳过');
         continue;
       }
-      final selected = group.selectedId != null && members.contains(group.selectedId)
+      final selected =
+          group.selectedId != null && members.contains(group.selectedId)
           ? group.selectedId
           : (group.kind == GroupKind.select ? members.first : null);
       cleaned.add(
@@ -452,17 +463,27 @@ class ConfigurationImporter {
           warnings?.add('规则目标 ${fields[2]} 未导入，已跳过：${raw[i]}');
           continue;
         }
-        rules.add(
-          RuleSpec(
+        try {
+          final rule = RuleSpec(
             id: const Uuid().v4(),
             kind: kind,
-            value: fields.first == 'GEOIP'
-                ? fields[1].toUpperCase()
-                : fields[1],
+            value: switch (kind) {
+              RuleKind.geoIp => fields[1].toUpperCase(),
+              RuleKind.domain ||
+              RuleKind.domainSuffix => _domainRule(fields[1]),
+              _ => fields[1],
+            },
             targetId: targetId,
             noResolve: fields.length == 4,
-          ),
-        );
+          );
+          rule.validate();
+          rules.add(rule);
+        } on ConfigurationException catch (error) {
+          // Identify the failing rule without echoing subscription contents.
+          throw ConfigurationException(
+            '第 ${i + 1} 条 ${fields.first} 规则：${error.message}',
+          );
+        }
       }
       if (!matched) {
         warnings?.add('规则缺少最终 MATCH，未命中流量按首个节点处理');
@@ -480,6 +501,36 @@ class ConfigurationImporter {
     );
     result.validate();
     return result;
+  }
+
+  /// Normalize complete Unicode domains before the ASCII runtime validator.
+  /// Keywords are substring matches and must not be Punycode-encoded. Source
+  /// snapshots remain unchanged so refresh repeats the same conversion.
+  String _domainRule(String value) {
+    if (value.codeUnits.every((unit) => unit <= 0x7f)) return value;
+    requireConfig(value.length <= 253, '域名规则过长');
+    final normalized = unicode
+        .nfc(value.toLowerCase())
+        .replaceAll(RegExp('[\u3002\uFF0E\uFF61]'), '.');
+    // Punycode is an encoder, not a Unicode validity check. Reject separators,
+    // control/format characters and symbols rather than encoding them as hosts.
+    final labelCharacters = RegExp(
+      r'^[\p{L}\p{N}][\p{L}\p{N}\p{M}-]*$',
+      unicode: true,
+    );
+    requireConfig(
+      normalized
+          .split('.')
+          .every(
+            (label) => labelCharacters.hasMatch(label) && !label.endsWith('-'),
+          ),
+      '域名规则含不支持的字符或空标签',
+    );
+    try {
+      return domainToAscii(normalized);
+    } on FormatException {
+      throw const ConfigurationException('域名规则格式无效或编码后超过长度限制');
+    }
   }
 
   Profile _uris(String text, String name) {
@@ -663,7 +714,13 @@ class ConfigurationImporter {
 
 class SubscriptionFetcher {
   const SubscriptionFetcher();
-  Future<String> fetch(String address) async {
+  Future<String> fetch(String address) async => (await download(address)).text;
+
+  Future<SubscriptionDownload> download(
+    String address, {
+    OperationCancellation? cancellation,
+  }) async {
+    cancellation?.check();
     final uri = Uri.tryParse(address);
     requireConfig(
       uri != null &&
@@ -677,6 +734,7 @@ class SubscriptionFetcher {
       ..connectionTimeout = const Duration(seconds: 10);
     // Explicit direct fetch: a stale system proxy must not trap recovery/download.
     client.findProxy = (_) => 'DIRECT';
+    final unsubscribe = cancellation?.onCancel(() => client.close(force: true));
     try {
       return await (() async {
         final request = await client.getUrl(uri!);
@@ -700,13 +758,20 @@ class SubscriptionFetcher {
           );
           bytes.addAll(chunk);
         }
-        return utf8.decode(bytes);
+        return SubscriptionDownload(
+          utf8.decode(bytes),
+          SubscriptionInfo.fromHeader(
+            response.headers.value('subscription-userinfo'),
+          ),
+        );
       })().timeout(const Duration(seconds: 20));
     } on ConfigurationException {
       rethrow;
     } catch (_) {
+      cancellation?.check();
       throw const ConfigurationException('订阅下载失败：请检查网络、地址、证书和 UTF-8 编码');
     } finally {
+      unsubscribe?.call();
       client.close(force: true);
     }
   }

@@ -62,10 +62,12 @@ class _FlvpButtonState extends State<FlvpButton> {
             (widget.variant == FlvpButtonVariant.filled ||
                 widget.variant == FlvpButtonVariant.tonal);
         final fill = switch (widget.variant) {
-          FlvpButtonVariant.text when hovered =>
-            colors.primary.withValues(alpha: 0.10),
-          FlvpButtonVariant.danger when hovered =>
-            colors.err.withValues(alpha: 0.20),
+          FlvpButtonVariant.text when hovered => colors.primary.withValues(
+            alpha: 0.10,
+          ),
+          FlvpButtonVariant.danger when hovered => colors.err.withValues(
+            alpha: 0.20,
+          ),
           _ => background,
         };
         return Opacity(
@@ -181,7 +183,12 @@ class FlvpIconButton extends StatelessWidget {
 
 /// MD3 Switch (52x32, icon thumb, grows while pressed). `data-noripple`.
 class FlvpSwitch extends StatefulWidget {
-  const FlvpSwitch({super.key, required this.value, this.onChanged, this.label});
+  const FlvpSwitch({
+    super.key,
+    required this.value,
+    this.onChanged,
+    this.label,
+  });
 
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -362,11 +369,13 @@ class FlvpSegmented<T> extends StatelessWidget {
               child: AnimatedDefaultTextStyle(
                 duration: FlvpMotion.shape,
                 curve: FlvpMotion.easeEmph,
-                style: flvpText(
-                  small ? 12.5 : 13.5,
-                  color: selected
-                      ? colors.onprimary
-                      : (hovered ? colors.ink : colors.ink2),
+                style: DefaultTextStyle.of(context).style.merge(
+                  flvpText(
+                    small ? 12.5 : 13.5,
+                    color: selected
+                        ? colors.onprimary
+                        : (hovered ? colors.ink : colors.ink2),
+                  ),
                 ),
                 child: Text(option.label, maxLines: 1, softWrap: false),
               ),
@@ -376,7 +385,11 @@ class FlvpSegmented<T> extends StatelessWidget {
       );
       children.add(full ? Expanded(child: segment) : segment);
     }
-    return Row(mainAxisSize: full ? MainAxisSize.max : MainAxisSize.min, spacing: 3, children: children);
+    return Row(
+      mainAxisSize: full ? MainAxisSize.max : MainAxisSize.min,
+      spacing: 3,
+      children: children,
+    );
   }
 }
 
@@ -389,6 +402,7 @@ class FlvpField extends StatefulWidget {
     required this.onChanged,
     this.placeholder,
     this.mono = false,
+    this.multiline = false,
   });
 
   final String label;
@@ -396,6 +410,9 @@ class FlvpField extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final String? placeholder;
   final bool mono;
+
+  /// Grows to a few rows so a pasted batch of links stays readable.
+  final bool multiline;
 
   @override
   State<FlvpField> createState() => _FlvpFieldState();
@@ -440,8 +457,14 @@ class _FlvpFieldState extends State<FlvpField> {
           animation: _focus,
           builder: (context, _) => AnimatedContainer(
             duration: FlvpMotion.control,
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            height: widget.multiline ? null : 48,
+            constraints: widget.multiline
+                ? const BoxConstraints(minHeight: 48)
+                : null,
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: widget.multiline ? 12 : 0,
+            ),
             alignment: Alignment.centerLeft,
             decoration: BoxDecoration(
               color: colors.tile,
@@ -460,7 +483,8 @@ class _FlvpFieldState extends State<FlvpField> {
               controller: _controller,
               focusNode: _focus,
               onChanged: widget.onChanged,
-              maxLines: 1,
+              maxLines: widget.multiline ? 4 : 1,
+              minLines: widget.multiline ? 2 : 1,
               cursorColor: colors.primary,
               style: flvpText(
                 widget.mono ? 13 : 14,
@@ -666,10 +690,17 @@ class FlvpTileButton extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
                 children: [
-                  FlvpIcon(icon, size: 15, color: hovered ? colors.ink : colors.ink2),
+                  FlvpIcon(
+                    icon,
+                    size: 15,
+                    color: hovered ? colors.ink : colors.ink2,
+                  ),
                   Text(
                     label,
-                    style: flvpText(13, color: hovered ? colors.ink : colors.ink2),
+                    style: flvpText(
+                      13,
+                      color: hovered ? colors.ink : colors.ink2,
+                    ),
                   ),
                 ],
               ),

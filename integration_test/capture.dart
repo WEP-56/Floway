@@ -4,11 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/ui/app.dart';
-import 'package:flvpcore/ui/design/accents.dart';
-import 'package:flvpcore/ui/nav.dart';
-import 'package:flvpcore/ui/store/design_store.dart';
-import 'package:flvpcore/ui/store/models.dart';
+import 'package:floway/ui/app.dart';
+import 'package:floway/ui/design/accents.dart';
+import 'package:floway/ui/nav.dart';
+import 'package:floway/ui/store/design_store.dart';
+import 'package:floway/ui/store/models.dart';
 
 /// Renders the replicated shell at the design's reference size (the preview's
 /// desktop window is 1025x720 side by side with the 375x780 phone screen) with

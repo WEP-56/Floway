@@ -2,12 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/ui/app.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
-import 'package:flvpcore/ui/widgets/controls.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/ui/app.dart';
+import 'package:floway/ui/store/client_store.dart';
+import 'package:floway/ui/widgets/controls.dart';
 
 import 'fake_host.dart';
 
@@ -59,9 +59,9 @@ void main() {
       expect(store.settings.tunMode, isFalse);
       expect(store.toast?.message, contains('TUN'));
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byKey(const ValueKey('nav-subs')));
+      await tester.tap(find.byKey(const ValueKey('nav-profiles')));
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.text('导入订阅'));
+      await tester.tap(find.text('添加配置'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.text('手动创建'));

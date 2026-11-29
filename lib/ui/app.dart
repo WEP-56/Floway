@@ -45,12 +45,16 @@ class _FlvpAppState extends State<FlvpApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _store.setPlatformBrightness(PlatformDispatcher.instance.platformBrightness);
+    _store.setPlatformBrightness(
+      PlatformDispatcher.instance.platformBrightness,
+    );
   }
 
   @override
   void didChangePlatformBrightness() {
-    _store.setPlatformBrightness(PlatformDispatcher.instance.platformBrightness);
+    _store.setPlatformBrightness(
+      PlatformDispatcher.instance.platformBrightness,
+    );
   }
 
   @override
@@ -60,10 +64,10 @@ class _FlvpAppState extends State<FlvpApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  FlvpColors _colors(FlvpAccent accent, bool dark) => _palettes.putIfAbsent(
-    (accent, dark),
-    () => dark ? flvpDarkColors(accent) : flvpLightColors(accent),
-  );
+  FlvpColors _colors(FlvpAccent accent, bool dark) => _palettes.putIfAbsent((
+    accent,
+    dark,
+  ), () => dark ? flvpDarkColors(accent) : flvpLightColors(accent));
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -79,7 +83,7 @@ class _FlvpAppState extends State<FlvpApp> with WidgetsBindingObserver {
               : FlvpShellKind.desktop);
       final windows = !kIsWeb && Platform.isWindows;
       return MaterialApp(
-        title: 'FLVPcore',
+        title: 'Floway',
         debugShowCheckedModeBanner: false,
         color: colors.frame,
         theme: ThemeData(
@@ -90,7 +94,11 @@ class _FlvpAppState extends State<FlvpApp> with WidgetsBindingObserver {
           fontFamily: windows ? 'Segoe UI Variable Text' : null,
           fontFamilyFallback: windows
               ? const ['Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei']
-              : const ['Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC'],
+              : const [
+                  'Noto Sans SC',
+                  'Noto Sans CJK SC',
+                  'Source Han Sans SC',
+                ],
           scaffoldBackgroundColor: colors.frame,
           splashFactory: NoSplash.splashFactory,
           textSelectionTheme: TextSelectionThemeData(
@@ -100,7 +108,11 @@ class _FlvpAppState extends State<FlvpApp> with WidgetsBindingObserver {
           ),
           tooltipTheme: TooltipThemeData(
             waitDuration: const Duration(milliseconds: 600),
-            textStyle: flvpText(12, weight: FontWeight.w400, color: colors.canvas),
+            textStyle: flvpText(
+              12,
+              weight: FontWeight.w400,
+              color: colors.canvas,
+            ),
             decoration: BoxDecoration(
               color: colors.ink,
               borderRadius: BorderRadius.circular(8),

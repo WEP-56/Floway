@@ -1,13 +1,39 @@
 import 'dart:convert';
 
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/elevated_host.dart';
-import 'package:flvpcore/core/profile.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/elevated_host.dart';
+import 'package:floway/core/profile.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const importer = ConfigurationImporter();
+
+  test(
+    'Android VPN uses platform routes and keeps imported desktop TUN settings',
+    () {
+      final profile = importer.parse('''
+proxies: [{name: test, type: socks5, server: 127.0.0.1, port: 1080}]
+tun: {enable: false, mtu: 1400, auto-route: true}
+rules: ['MATCH,DIRECT']
+''', name: 'VPN');
+      final compiled = const ConfigCompiler(
+        allowTun: false,
+        androidVpn: true,
+      ).compile(profile, mixedPort: 17890);
+      final runtime = jsonDecode(compiled.text) as Map;
+      expect(runtime['tun'], containsPair('enable', true));
+      expect(runtime['tun'], containsPair('auto-route', false));
+      expect(runtime['tun'], containsPair('address', '172.19.0.1'));
+      expect(runtime['tun'], containsPair('mtu', 1500));
+      expect(runtime['dns']['enhanced-mode'], 'fake-ip');
+      expect(profile.tun.enabled, false);
+      expect(profile.tun.mtu, 1400);
+      final offline = const ConfigCompiler(allowTun: false)
+          .compile(profile, mixedPort: 17890);
+      expect((jsonDecode(offline.text) as Map)['tun']['enable'], false);
+    },
+  );
 
   test('tun 字段按字段级降级，未支持字段单独提示', () {
     const text = '''
@@ -40,16 +66,18 @@ rules:
     final profile = importer.parse(
       jsonEncode({
         'proxies': [
-          {'name': 'a', 'type': 'http', 'server': 'a.example.test', 'port': 8080},
+          {
+            'name': 'a',
+            'type': 'http',
+            'server': 'a.example.test',
+            'port': 8080,
+          },
         ],
         'tun': {'enable': true, 'auto-route': true},
       }),
       name: 'tun',
     );
-    final compiled = const ConfigCompiler().compile(
-      profile,
-      mixedPort: 17890,
-    );
+    final compiled = const ConfigCompiler().compile(profile, mixedPort: 17890);
     final tun =
         (jsonDecode(compiled.text) as Map<String, dynamic>)['tun']
             as Map<String, dynamic>;
@@ -77,7 +105,12 @@ rules:
     final profile = importer.parse(
       jsonEncode({
         'proxies': [
-          {'name': 'a', 'type': 'http', 'server': 'a.example.test', 'port': 8080},
+          {
+            'name': 'a',
+            'type': 'http',
+            'server': 'a.example.test',
+            'port': 8080,
+          },
         ],
         'tun': {'enable': true, 'auto-route': true},
       }),
@@ -98,7 +131,12 @@ rules:
     final profile = importer.parse(
       jsonEncode({
         'proxies': [
-          {'name': 'a', 'type': 'http', 'server': 'a.example.test', 'port': 8080},
+          {
+            'name': 'a',
+            'type': 'http',
+            'server': 'a.example.test',
+            'port': 8080,
+          },
         ],
         'tun': {'enable': false},
       }),
@@ -128,7 +166,10 @@ rules:
     expect(script, contains('Register-ScheduledTask'));
     // 注册即使失败也必须回写结果，而不是只依赖外壳进程退出码。
     expect(script, contains('ERR'));
-    expect(HelperClient.debugUnregisterScript(), contains('Unregister-ScheduledTask'));
+    expect(
+      HelperClient.debugUnregisterScript(),
+      contains('Unregister-ScheduledTask'),
+    );
   });
 
   test('重新注册会先结束旧协助进程', () {

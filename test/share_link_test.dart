@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/profile.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/profile.dart';
 
 const shareUuid = '11111111-1111-4111-8111-111111111111';
 const shareKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';

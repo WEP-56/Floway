@@ -35,8 +35,10 @@ class CompiledConfig {
 }
 
 class ConfigCompiler {
-  const ConfigCompiler();
-  static const version = 'windows-dns.1';
+  const ConfigCompiler({this.allowTun = true, this.androidVpn = false});
+  final bool allowTun;
+  final bool androidVpn;
+  static const version = 'vp-core-1.7.10.2';
 
   CompiledConfig compile(
     Profile profile, {
@@ -44,6 +46,16 @@ class ConfigCompiler {
     String? selectedNodeId,
   }) {
     profile.validate();
+    final tun = androidVpn
+        ? const TunOptions(
+            enabled: true,
+            autoRoute: false,
+            address: '172.19.0.1',
+            netmask: '255.255.255.252',
+          )
+        : allowTun
+        ? profile.tun
+        : const TunOptions.disabled();
     requireConfig(
       mixedPort >= 1024 && mixedPort <= 65535,
       '本地代理端口必须为 1024–65535',
@@ -90,9 +102,9 @@ class ConfigCompiler {
       'log-level': 'warn',
       'ipv6': false,
       'dns': profile.dns.toRuntimeJson(
-        fakeIpRange: profile.tun.enabled ? profile.tun.fakeIpRange : null,
+        fakeIpRange: tun.enabled ? tun.fakeIpRange : null,
       ),
-      'tun': profile.tun.toRuntimeJson(),
+      'tun': tun.toRuntimeJson(),
       'proxies': [
         for (final node in profile.nodes)
           {
@@ -131,6 +143,8 @@ class ConfigCompiler {
     final logicalHash = contentHash(
       canonicalJson(<String, dynamic>{
         'compilerVersion': version,
+        'allowTun': allowTun,
+        if (androidVpn) 'androidVpn': true,
         'profile': profile.toJson(),
         'selectedNodeId': selectedNodeId,
       }),

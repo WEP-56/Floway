@@ -6,25 +6,28 @@ class DnsOptions {
   const DnsOptions.system()
     : enabled = false,
       nameservers = const [],
+      bootstrap = const [],
       fallbacks = const [],
       filter = null;
 
   DnsOptions({
     required List<String> nameservers,
     List<String> fallbacks = const [],
+    List<String> bootstrap = const [],
     this.filter,
   }) : enabled = true,
        nameservers = List.unmodifiable(nameservers),
+       bootstrap = List.unmodifiable(bootstrap),
        fallbacks = List.unmodifiable(fallbacks);
 
   final bool enabled;
-  final List<String> nameservers, fallbacks;
+  final List<String> nameservers, fallbacks, bootstrap;
   final DnsFallbackFilter? filter;
 
   void validate() {
     if (!enabled) return;
     requireConfig(nameservers.isNotEmpty, '自定义 DNS 需要至少一个 nameserver');
-    for (final list in [nameservers, fallbacks]) {
+    for (final list in [nameservers, fallbacks, bootstrap]) {
       requireConfig(
         list.length <= 16 && list.toSet().length == list.length,
         'DNS 上游重复或超过 16 个',
@@ -32,6 +35,17 @@ class DnsOptions {
       for (final server in list) {
         _validateDnsServer(server);
       }
+    }
+    for (final server in bootstrap) {
+      final address = server.startsWith('udp://')
+          ? server.substring(6)
+          : server;
+      requireConfig(
+        !address.contains('://') &&
+            InternetAddress.tryParse(address.split(':').first)?.type ==
+                InternetAddressType.IPv4,
+        'default-nameserver 当前仅支持 IPv4 UDP 地址',
+      );
     }
     requireConfig(
       filter == null || fallbacks.isNotEmpty,
@@ -46,6 +60,7 @@ class DnsOptions {
       'ipv6': false,
       'enhanced-mode': 'redir-host',
       'nameserver': nameservers,
+      if (bootstrap.isNotEmpty) 'default-nameserver': bootstrap,
       'fallback': fallbacks,
       if (filter != null) 'fallback-filter': filter!.toJson(),
     },
@@ -74,6 +89,19 @@ class DnsOptions {
         'fake-ip-range': fakeIpRange,
       },
       if (upstreams.isNotEmpty) ...{
+        // vp_core 1.7 resolves proxy server names with default-nameserver.
+        // Preserve the configured UDP DNS path instead of silently switching
+        // node bootstrap to the core's built-in public resolvers.
+        'default-nameserver': [
+          for (final s
+              in bootstrap.isNotEmpty
+                  ? bootstrap
+                  : [
+                      for (final s in upstreams)
+                        if (!s.contains('://') || s.startsWith('udp://')) s,
+                    ])
+            s.startsWith('udp://') ? s.substring(6) : s,
+        ],
         // vp-config rejects bare IP:port although the resolver accepts it.
         // Use an explicit transport rather than widening upstream validation.
         'nameserver': [
@@ -97,6 +125,7 @@ class DnsOptions {
       'ipv6',
       'enhanced-mode',
       'nameserver',
+      'default-nameserver',
       'fallback',
       'fallback-filter',
     };
@@ -123,7 +152,7 @@ class DnsOptions {
       warn?.call('DNS fake-ip 由 TUN 模式自动启用，订阅内的池网段已忽略');
     }
     List<String> strings(String key) {
-      final v = m[key] ?? (key == 'fallback' ? <String>[] : null);
+      final v = m[key] ?? (key != 'nameserver' ? <String>[] : null);
       requireConfig(v is List && v.every((s) => s is String), 'DNS 上游必须为字符串列表');
       return List<String>.from(v as List);
     }
@@ -134,6 +163,7 @@ class DnsOptions {
     );
     final result = DnsOptions(
       nameservers: strings('nameserver'),
+      bootstrap: strings('default-nameserver'),
       fallbacks: strings('fallback'),
       filter: m.containsKey('fallback-filter')
           ? DnsFallbackFilter.fromJson(m['fallback-filter'], warn: warn)

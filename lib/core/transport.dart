@@ -10,6 +10,10 @@ abstract interface class HostTransport {
   Future<void> close();
 }
 
+abstract interface class PendingStartCancellation {
+  Future<void> cancelPendingStart();
+}
+
 class HostTransportException implements Exception {
   const HostTransportException(this.message);
   final String message;
@@ -37,6 +41,10 @@ class WindowsHostTransport implements HostTransport {
   Future<void>? _recovering;
   final Map<String, Completer<Map<String, dynamic>>> _pending = {};
   final List<String> _recentDiagnostics = [];
+
+  /// Raw native diagnostics for local troubleshooting. These may include
+  /// endpoint addresses; the UI uses CoreBridge's safe operation events.
+  List<String> get recentDiagnostics => List.unmodifiable(_recentDiagnostics);
   bool _closed = false;
 
   Future<void> _ensureStarted() async {
@@ -193,21 +201,59 @@ class WindowsHostTransport implements HostTransport {
   }
 }
 
-class AndroidHostTransport implements HostTransport {
-  const AndroidHostTransport();
+class AndroidHostTransport implements HostTransport, PendingStartCancellation {
+  const AndroidHostTransport({
+    this.supportDirectory,
+    this.timeout = const Duration(seconds: 35),
+  });
+  final String? supportDirectory;
+  final Duration timeout;
   static const _channel = MethodChannel('io.flvpcore/core');
+
+  @override
+  Future<void> cancelPendingStart() async {
+    try {
+      await _channel.invokeMethod<void>('cancelPendingStart').timeout(timeout);
+    } on PlatformException {
+      // The queued stop still reconciles the native state.
+    } on MissingPluginException {
+      // Initialization will report a missing native host.
+    } on TimeoutException {
+      // Do not block the user's stop intent behind an unresponsive channel.
+    }
+  }
 
   @override
   Future<Map<String, dynamic>> request(Map<String, Object?> envelope) async {
     try {
-      final text = await _channel.invokeMethod<String>(
-        'request',
-        jsonEncode(envelope),
-      );
+      final text = await _channel
+          .invokeMethod<String>('request', {
+            'request': jsonEncode(envelope),
+            'supportDirectory': ?supportDirectory,
+          })
+          .timeout(timeout);
       if (text == null) {
         throw const HostTransportException('Android 原生服务没有返回结果');
       }
-      return jsonDecode(text) as Map<String, dynamic>;
+      final response = jsonDecode(text);
+      if (response is! Map<String, dynamic> ||
+          response['requestId'] != envelope['requestId']) {
+        throw const HostTransportException('Android 宿主响应无效或请求标识不匹配');
+      }
+      return response;
+    } on TimeoutException {
+      if ({
+        'start',
+        'apply',
+        'select',
+        'stop',
+        'quit',
+      }.contains(envelope['operation'])) {
+        await cancelPendingStart();
+      }
+      throw const HostTransportException('Android 宿主响应超时，已请求停止连接，请重试');
+    } on FormatException {
+      throw const HostTransportException('Android 宿主返回了无效响应');
     } on PlatformException catch (error) {
       throw HostTransportException(error.message ?? 'Android 原生服务不可用');
     } on MissingPluginException {

@@ -11,11 +11,14 @@ import '../icons/flvp_icon.dart';
 import '../nav.dart';
 import '../pages/dashboard_page.dart';
 import '../pages/import_sub_modal.dart';
+import '../pages/info_page.dart';
 import '../pages/nodes_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscriptions_page.dart';
 import '../store/store_scope.dart';
+import '../store/models.dart';
 import '../widgets/controls.dart';
+import '../widgets/data_display.dart';
 import '../widgets/feedback.dart';
 import '../widgets/page_entrance.dart';
 import '../widgets/ripple.dart';
@@ -46,7 +49,17 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
   bool _manual = false;
   final GlobalKey<FlvpModalHostState> _host = GlobalKey();
 
+  /// Shared by the page scroll view and its scrollbar: a [RawScrollbar] without
+  /// an attached position throws on hover/wheel, so both must use this one.
+  final ScrollController _paneScroll = ScrollController();
+
   bool get _windowControls => !kIsWeb && Platform.isWindows && !widget.framed;
+
+  @override
+  void dispose() {
+    _paneScroll.dispose();
+    super.dispose();
+  }
 
   void _toggleRail(bool current) => setState(() {
     _manual = true;
@@ -57,8 +70,8 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
     if (!_windowControls) return;
     try {
       await action();
-    } catch (_) {
-      // No window manager (tests / unsupported host).
+    } catch (error) {
+      debugPrint('floway: window action failed: $error');
     }
   }
 
@@ -137,7 +150,7 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
         children: [
           const Spacer(),
           Text(
-            'FLVPcore',
+            'Floway',
             style: flvpText(12, letterSpacing: 0.3, color: colors.ink3),
           ),
           Expanded(
@@ -169,8 +182,6 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
   );
 
   Widget _rail(FlvpColors colors, bool expanded) {
-    final store = FlvpStoreScope.of(context);
-    final dark = store.resolvedDark;
     final width = expanded ? 224.0 : 96.0;
     return AnimatedContainer(
       duration: FlvpMotion.rail,
@@ -233,14 +244,24 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
               onTap: () => setState(() => _page = item.key),
             ),
           const Spacer(),
-          _RailItem(
-            key: const ValueKey('nav-theme'),
-            icon: dark ? 'Sun' : 'Moon',
-            label: dark ? '浅色模式' : '深色模式',
-            shortLabel: dark ? '浅色' : '深色',
-            expanded: expanded,
-            width: width,
-            onTap: store.toggleTheme,
+          Builder(
+            builder: (context) {
+              final store = FlvpStoreScope.of(context);
+              final dark = store.resolvedDark;
+              return _RailItem(
+                key: const ValueKey('nav-theme'),
+                icon: dark ? 'Sun' : 'Moon',
+                label: dark ? '浅色模式' : '深色模式',
+                shortLabel: dark ? '浅色' : '深色',
+                expanded: expanded,
+                width: width,
+                onTap: () => store.setSettings(
+                  (s) => s.copyWith(
+                    theme: dark ? FlvpThemeMode.light : FlvpThemeMode.dark,
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -288,7 +309,7 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
               mainAxisSize: MainAxisSize.min,
               spacing: 12,
               children: [
-                  FlvpIcon('Network', size: 15, color: colors.ink3),
+                FlvpIcon('Network', size: 15, color: colors.ink3),
                 Text('TUN', style: flvpText(13, color: colors.ink)),
                 FlvpSwitch(
                   value: store.settings.tunMode,
@@ -301,19 +322,23 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
           ),
         ],
       ),
-      FlvpPageKey.nodes => FlvpButton(
+      FlvpPageKey.proxies => FlvpButton(
         variant: FlvpButtonVariant.tonal,
         size: FlvpControlSize.sm,
-        icon: const FlvpIcon('Zap', size: 15),
-        label: store.testing ? '测试中…' : '测试延迟',
-        onPressed: store.testing ? null : store.testNodes,
+        icon: FlvpSpin(
+          active: store.testing,
+          child: const FlvpIcon('Zap', size: 15),
+        ),
+        label: store.testing ? '停止测速' : '测试延迟',
+        onPressed: store.testNodes,
       ),
-      FlvpPageKey.subs => FlvpButton(
+      FlvpPageKey.profiles => FlvpButton(
         size: FlvpControlSize.sm,
         icon: const FlvpIcon('Plus', size: 16),
-        label: '导入订阅',
+        label: '添加配置',
         onPressed: _openImport,
       ),
+      FlvpPageKey.info => null,
       FlvpPageKey.settings => null,
     };
 
@@ -361,7 +386,9 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
                     ).createShader(bounds),
                     blendMode: BlendMode.dstIn,
                     child: FlvpThinScrollbar(
+                      controller: _paneScroll,
                       child: SingleChildScrollView(
+                        controller: _paneScroll,
                         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
                         child: FlvpPageEntrance(
                           key: ValueKey(_page),
@@ -371,10 +398,13 @@ class _FlvpDesktopShellState extends State<FlvpDesktopShell> {
                               onNavigate: (page) =>
                                   setState(() => _page = page),
                             ),
-                            FlvpPageKey.nodes => const FlvpNodesPage(
+                            FlvpPageKey.proxies => const FlvpNodesPage(
                               platform: FlvpPlatform.pc,
                             ),
-                            FlvpPageKey.subs => const FlvpSubscriptionsPage(
+                            FlvpPageKey.profiles => const FlvpSubscriptionsPage(
+                              platform: FlvpPlatform.pc,
+                            ),
+                            FlvpPageKey.info => const FlvpInfoPage(
                               platform: FlvpPlatform.pc,
                             ),
                             FlvpPageKey.settings => const FlvpSettingsPage(

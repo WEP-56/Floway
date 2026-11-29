@@ -85,10 +85,12 @@ class FlvpPowerButton extends StatefulWidget {
     super.key,
     required this.running,
     required this.onToggle,
+    this.busy = false,
     this.size = 120,
   });
 
   final bool running;
+  final bool busy;
   final VoidCallback onToggle;
   final double size;
 
@@ -161,7 +163,11 @@ class _FlvpPowerButtonState extends State<FlvpPowerButton>
     final running = widget.running;
     return Semantics(
       button: true,
-      label: running ? '停止代理' : '启动代理',
+      label: widget.busy
+          ? (running ? '取消连接' : '重新连接')
+          : running
+          ? '停止代理'
+          : '启动代理',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapDown: (_) => setState(() => _pressed = true),
@@ -200,10 +206,8 @@ class _FlvpPowerButtonState extends State<FlvpPowerButton>
                   ),
                   AnimatedBuilder(
                     animation: _scale,
-                    builder: (context, child) => Transform.scale(
-                      scale: _scale.value,
-                      child: child,
-                    ),
+                    builder: (context, child) =>
+                        Transform.scale(scale: _scale.value, child: child),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 500),
                       width: size * 0.6,
@@ -226,6 +230,15 @@ class _FlvpPowerButtonState extends State<FlvpPowerButton>
                       ),
                     ),
                   ),
+                  if (widget.busy)
+                    SizedBox(
+                      width: size * 0.72,
+                      height: size * 0.72,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.primary,
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -260,7 +273,12 @@ class _BlobPainter extends CustomPainter {
       }
     }
     path.close();
-    canvas.drawPath(path, Paint()..color = color..isAntiAlias = true);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..isAntiAlias = true,
+    );
   }
 
   @override

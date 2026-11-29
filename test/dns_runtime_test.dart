@@ -2,14 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/core/transport.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/core/transport.dart';
 
 import 'policy_group_runtime_test.dart' show policyRequest, policyUpstream;
 import 'dns_options_test.dart' show dnsDocument;
@@ -229,6 +229,9 @@ void main() {
         expect(
           await policyRequest(port, '$name:${origin.port}'),
           contains('DNS_DIRECT_OK'),
+          reason:
+              'Query $name; primary=$primaryQueries; fallback=$fallbackQueries; TCP=$tcpQueries; '
+              'host=${(c.bridge.transport as WindowsHostTransport).recentDiagnostics}',
         );
       }
 
@@ -315,7 +318,12 @@ void main() {
       await c.refreshConfiguration(sourceId);
       expect(c.error, null);
       final timer = Stopwatch()..start();
-      await direct('dot-deadline.invalid');
+      // Exercise the resolver through DIRECT without the inbound's separate
+      // 2.5-second adaptive deadline. See the isolated upstream regression below.
+      final delays = await c.bridge.probe([
+        'DIRECT',
+      ], url: 'http://dot-deadline.invalid:${origin.port}/check');
+      expect(delays['DIRECT'], greaterThanOrEqualTo(2500));
       expect(stalledConnections, greaterThan(0));
       expect(timer.elapsedMilliseconds, inInclusiveRange(2500, 6000));
       expect(fallbackQueries, contains('dot-deadline.invalid'));
@@ -339,5 +347,91 @@ void main() {
         ? 'Build Windows host first'
         : false,
     timeout: const Timeout(Duration(seconds: 45)),
+  );
+
+  test(
+    'upstream regression: slow DoT must reach fallback in direct mode',
+    () async {
+      final fallback = await RawDatagramSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final queries = <String>[];
+      fallback.listen((event) {
+        if (event != RawSocketEvent.read) return;
+        final packet = fallback.receive();
+        if (packet != null) {
+          fallback.send(
+            dnsAnswer(packet.data, queries),
+            packet.address,
+            packet.port,
+          );
+        }
+      });
+      final stalled = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <Socket>[];
+      stalled.listen(sockets.add);
+      final upstream = await policyUpstream('WRONG_ADAPTIVE_PROXY');
+      final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      origin.listen((request) async {
+        request.response.write('EXPECTED_DIRECT');
+        await request.response.close();
+      });
+      final bridge = CoreBridge(
+        WindowsHostTransport(executable: executable.path),
+      );
+      addTearDown(() async {
+        await bridge.close();
+        fallback.close();
+        for (final socket in sockets) {
+          socket.destroy();
+        }
+        await stalled.close();
+        await upstream.close();
+        await origin.close(force: true);
+      });
+      final reservation = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final port = reservation.port;
+      await reservation.close();
+      final profile = const ConfigurationImporter().parse(
+        jsonEncode({
+          'mode': 'direct',
+          'proxies': [
+            {
+              'name': 'proxy',
+              'type': 'http',
+              'server': '127.0.0.1',
+              'port': upstream.port,
+            },
+          ],
+          'dns': {
+            'enable': true,
+            'nameserver': ['tls://127.0.0.1:${stalled.port}'],
+            'fallback': ['127.0.0.1:${fallback.port}'],
+          },
+        }),
+        name: 'DIRECT deadline regression',
+      );
+      await bridge.initialize();
+      await bridge.start(
+        RuntimeSnapshot(
+          revision: 1,
+          config: const ConfigCompiler().compile(profile, mixedPort: port),
+        ),
+      );
+      expect(
+        await policyRequest(port, 'slow-dot.invalid:${origin.port}'),
+        contains('EXPECTED_DIRECT'),
+      );
+      expect(queries, contains('slow-dot.invalid'));
+    },
+    skip: !Platform.isWindows || !executable.existsSync()
+        ? 'Build Windows host first'
+        : Platform.environment['FLOWAY_TEST_UPSTREAM_REGRESSIONS'] != '1'
+        ? 'vp_core 1.7.10: inbound DIRECT deadline 2500 ms cancels the 3000 ms DNS fallback; set FLOWAY_TEST_UPSTREAM_REGRESSIONS=1 to reproduce'
+        : false,
   );
 }

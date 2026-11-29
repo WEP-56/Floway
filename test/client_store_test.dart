@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
-import 'package:flvpcore/ui/store/models.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/ui/store/client_store.dart';
+import 'package:floway/ui/store/models.dart';
 
 import 'fake_host.dart';
 
@@ -59,6 +59,62 @@ void main() {
       expect(host.operations, ['capabilities', 'status']);
     },
   );
+
+  test(
+    'appearance persists independently of the active configuration',
+    () async {
+      store.setSettings((s) => s.copyWith(theme: FlvpThemeMode.dark));
+      await store.flushSettings();
+      expect((await controller.store.loadAppearance())['theme'], 'dark');
+      await store.initializeClient();
+      expect(store.settings.theme, FlvpThemeMode.dark);
+      expect(host.operations, isNot(contains('apply')));
+      expect((await controller.store.loadProfile()).nodes.single.id, node.id);
+    },
+  );
+
+  test(
+    'real delay action keeps current selection and publishes measured latency',
+    () async {
+      await store.toggleRunning();
+      store.testNodes();
+      await controller.nodeTestsDone;
+      expect(store.testing, false);
+      expect(store.nodes.firstWhere((n) => n.id == node.id).latency, 42);
+      expect(store.selectedNodeId, node.id);
+      expect(host.operations.where((op) => op == 'apply'), isEmpty);
+      await store.selectNode(directTarget);
+      expect(store.nodes.firstWhere((n) => n.id == node.id).latency, 42);
+    },
+  );
+
+  test('closing during delay testing cancels later batches', () async {
+    await controller.save(
+      controller.profile.copyWith(
+        nodes: [
+          for (var i = 0; i < 9; i++)
+            ProxyNode(
+              id: '97bf1420-1849-4963-96c8-${i.toString().padLeft(12, '0')}',
+              displayName: 'Node $i',
+              protocol: NodeProtocol.http,
+              server: '127.0.0.1',
+              port: 8080,
+            ),
+        ],
+      ),
+    );
+    await store.toggleRunning();
+    host.probeGate = Completer<void>();
+    host.probeEntered = Completer<void>();
+    store.testNodes();
+    await host.probeEntered!.future;
+    final closing = store.close();
+    host.probeGate!.complete();
+    await closing;
+    expect(host.operations.where((op) => op == 'startProbe').length, 1);
+    expect(store.running, false);
+    expect(store.testing, false);
+  });
 
   test(
     'power delegates start/stop and reflects native failure and rollback',
@@ -164,8 +220,14 @@ void main() {
     host.startGate = Completer<void>();
     host.startEntered = Completer<void>();
     final starting = store.toggleRunning();
+    expect(store.runtime.label, '正在连接');
+    expect(store.runtime.powerOn, true);
+    expect(store.runtime.powerBusy, true);
+    expect(store.running, false);
     await host.startEntered!.future;
     final stopping = store.toggleRunning();
+    expect(store.runtime.label, '正在停止');
+    expect(store.runtime.powerOn, false);
     host.startGate!.complete();
     await Future.wait([starting, stopping]);
     expect(store.running, isFalse);
@@ -173,14 +235,65 @@ void main() {
     expect(await controller.store.hasPending(), isFalse);
   });
 
+  test('network recovery preserves run intent and remains stoppable', () async {
+    await store.toggleRunning();
+    for (final phase in ['waiting', 'recovering', 'failed']) {
+      host.status = {
+        ...host.status,
+        'state': phase == 'waiting' ? 'running' : 'recovering',
+        'networkRecovery': phase,
+        'networkRevision': 7,
+        'networkHandle': phase == 'waiting' ? 0 : 1234,
+      };
+      await controller.refresh();
+      expect(store.runtime.powerOn, true);
+      expect(store.runtime.powerBusy, true);
+      expect(store.runtime.label, phase == 'waiting' ? '等待网络恢复' : '正在恢复连接');
+      expect(controller.status.networkRevision, 7);
+    }
+    final starts = host.operations.where((op) => op == 'start').length;
+    host.stopGate = Completer<void>();
+    host.stopEntered = Completer<void>();
+    final stopping = store.toggleRunning();
+    expect(store.runtime.powerOn, false);
+    expect(store.runtime.label, '正在停止');
+    await host.stopEntered!.future;
+    host.stopGate!.complete();
+    await stopping;
+    expect(store.running, false);
+    expect(host.operations.where((op) => op == 'start').length, starts);
+  });
+
+  test(
+    'stop feedback precedes acknowledgement and restart keeps latest intent',
+    () async {
+      await store.toggleRunning();
+      host.stopGate = Completer<void>();
+      host.stopEntered = Completer<void>();
+      final stopping = store.toggleRunning();
+      expect(store.runtime.label, '正在停止');
+      expect(store.runtime.powerOn, false);
+      expect(store.running, true);
+      await host.stopEntered!.future;
+      final restarting = store.toggleRunning();
+      expect(store.runtime.label, '正在连接');
+      expect(store.runtime.powerOn, true);
+      host.stopGate!.complete();
+      await Future.wait([stopping, restarting]);
+      expect(store.running, true);
+      expect(store.runtime.label, '已连接');
+      expect(host.operations.last, 'start');
+    },
+  );
+
   test('later settings draft survives an in-flight node switch', () async {
     await store.toggleRunning();
-    host.applyGate = Completer<void>();
-    host.applyEntered = Completer<void>();
+    host.selectGate = Completer<void>();
+    host.selectEntered = Completer<void>();
     final switching = store.selectNode(directTarget);
-    await host.applyEntered!.future;
+    await host.selectEntered!.future;
     store.setSettings((s) => s.copyWith(mode: FlvpProxyMode.global));
-    host.applyGate!.complete();
+    host.selectGate!.complete();
     await switching;
     expect(store.settings.mode, FlvpProxyMode.global);
     await store.flushSettings();

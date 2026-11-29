@@ -6,14 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/core/transport.dart';
-import 'package:flvpcore/ui/app.dart';
-import 'package:flvpcore/ui/nav.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/core/transport.dart';
+import 'package:floway/ui/app.dart';
+import 'package:floway/ui/nav.dart';
+import 'package:floway/ui/store/client_store.dart';
 
 import '../test/policy_group_runtime_test.dart'
     show policyUpstream, policyRequest;
@@ -87,7 +87,7 @@ void main() {
         child: FlvpApp(
           store: store,
           shell: FlvpShellKind.desktop,
-          initialPage: FlvpPageKey.nodes,
+          initialPage: FlvpPageKey.proxies,
         ),
       ),
     );

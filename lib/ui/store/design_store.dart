@@ -1,10 +1,16 @@
 import 'dart:async';
+
+import '../../core/operation_cancellation.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../design/accents.dart';
 import 'models.dart';
+import 'runtime_view.dart';
+import '../../core/bridge.dart';
+import '../../core/capabilities.dart';
 
 /// A faithful port of the design's src/store.tsx: the same simulated traffic,
 /// the same toast behaviour and the same action set, so every interaction of
@@ -47,6 +53,20 @@ class FlvpDesignStore extends ChangeNotifier {
   AppSettings _settings;
   AppSettings get settings => _settings;
 
+  RuntimeView get runtime => RuntimeView(
+    initialized: true,
+    available: true,
+    state: running ? CoreState.running : CoreState.stopped,
+    capabilities: const CoreCapabilities(
+      ordinaryProxy: true,
+      systemProxy: true,
+      tun: true,
+      delayTest: true,
+      coreVersion: '设计预览',
+    ),
+  );
+  Future<void> retryRuntime() async {}
+
   bool running = true;
   int uptime = 2 * 3600 + 14 * 60 + 33;
   ({double up, double down}) speed = (up: 0, down: 0);
@@ -67,7 +87,14 @@ class FlvpDesignStore extends ChangeNotifier {
   List<PolicyGroupInfo> policyGroups = const [];
   Future<void> selectGroupMember(String groupId, String memberId) async {}
   String selectedNodeId = 'hk-01';
+  String? get pendingSourceId => null;
+  String? get pendingNodeId => null;
+  bool groupSelectionPending(String id) => false;
+  bool canRemoveSub(String id) => id != activeSub.id;
   bool testing = false;
+  Set<String> testingNodeIds = {};
+  void testNode(String id) => testNodes();
+  void cancelNodeTests() {}
 
   List<SubInfo> subs = List.of(flvpInitialSubs);
 
@@ -94,6 +121,8 @@ class FlvpDesignStore extends ChangeNotifier {
   NodeInfo get currentNode =>
       nodes.where((node) => node.id == selectedNodeId).firstOrNull ??
       nodes.first;
+
+  NodeInfo get appliedNode => currentNode;
 
   SubInfo get activeSub =>
       subs.where((sub) => sub.active).firstOrNull ??
@@ -169,6 +198,7 @@ class FlvpDesignStore extends ChangeNotifier {
   void testNodes() {
     if (testing) return;
     testing = true;
+    testingNodeIds = nodes.map((node) => node.id).toSet();
     nodes = [for (final node in nodes) node.withLatency(null)];
     notifyListeners();
     Timer(const Duration(milliseconds: 1400), () {
@@ -181,6 +211,7 @@ class FlvpDesignStore extends ChangeNotifier {
           ),
       ];
       testing = false;
+      testingNodeIds = {};
       notify('延迟测试完成');
     });
   }
@@ -208,12 +239,19 @@ class FlvpDesignStore extends ChangeNotifier {
     notify('已导入「$name」');
   }
 
-  Future<bool> importRemoteConfiguration(String name, String url) async {
+  Future<bool> importRemoteConfiguration(
+    String name,
+    String url, {
+    OperationCancellation? cancellation,
+  }) async {
     importSub(name, url);
     return true;
   }
 
-  Future<bool> importFileConfiguration(String name) async {
+  Future<bool> importFileConfiguration(
+    String name, {
+    OperationCancellation? cancellation,
+  }) async {
     notify('设计预览不读取本地文件');
     return false;
   }
@@ -222,8 +260,9 @@ class FlvpDesignStore extends ChangeNotifier {
     String name,
     String protocol,
     String server,
-    String port,
-  ) async {
+    String port, {
+    OperationCancellation? cancellation,
+  }) async {
     notify('设计预览不保存配置');
     return false;
   }

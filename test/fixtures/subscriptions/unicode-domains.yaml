@@ -1,0 +1,11 @@
+proxies:
+  - {name: 节点一, type: http, server: example.test, port: 8080}
+proxy-groups:
+  - {name: 代理选择, type: select, proxies: [节点一, DIRECT]}
+rules:
+  - DOMAIN-SUFFIX,例子.测试,REJECT
+  - DOMAIN,服务.例子.测试,代理选择
+  - DOMAIN-SUFFIX,BÜCHER.example,DIRECT
+  - DOMAIN-KEYWORD,中文,代理选择
+  - DOMAIN-SUFFIX,xn--fsqu00a.xn--0zwm56d,DIRECT
+  - MATCH,代理选择

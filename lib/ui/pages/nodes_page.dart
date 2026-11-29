@@ -26,6 +26,8 @@ class FlvpNodesPage extends StatefulWidget {
 class _FlvpNodesPageState extends State<FlvpNodesPage> {
   final TextEditingController _query = TextEditingController();
   String _group = _all;
+  FlvpDesignStore? _rowStore;
+  final _rows = <String, ({Record inputs, Widget widget})>{};
 
   @override
   void dispose() {
@@ -38,28 +40,48 @@ class _FlvpNodesPageState extends State<FlvpNodesPage> {
     final store = FlvpStoreScope.of(context);
     final colors = FlvpThemeScope.colorsOf(context);
     final mobile = widget.platform == FlvpPlatform.mobile;
-    final allGroups = <String>[];
-    for (final node in store.nodes) {
-      if (!allGroups.contains(node.sub)) allGroups.add(node.sub);
+    if (_group != _all && !store.policyGroups.any((g) => g.id == _group)) {
+      _group = _all;
     }
+    final selectedGroup = store.policyGroups
+        .where((g) => g.id == _group)
+        .firstOrNull;
     final keyword = _query.text.trim().toLowerCase();
-    final groups = <String, List<NodeInfo>>{};
-    for (final node in store.nodes) {
-      if (_group != _all && node.sub != _group) continue;
-      if (keyword.isNotEmpty &&
-          !node.name.toLowerCase().contains(keyword) &&
-          !node.proto.toLowerCase().contains(keyword)) {
-        continue;
-      }
-      groups.putIfAbsent(node.sub, () => []).add(node);
-    }
-
+    final availableNodes = selectedGroup == null
+        ? store.nodes
+        : [
+            for (final member in selectedGroup.members.entries)
+              store.nodes.where((n) => n.id == member.key).firstOrNull ??
+                  NodeInfo(
+                    id: member.key,
+                    name: member.value,
+                    sub: selectedGroup.name,
+                    proto: member.key.startsWith('builtin:') ? '内置' : '策略组',
+                    region: '',
+                  ),
+          ];
+    final visible = availableNodes
+        .where(
+          (n) =>
+              keyword.isEmpty ||
+              n.name.toLowerCase().contains(keyword) ||
+              n.proto.toLowerCase().contains(keyword),
+        )
+        .toList();
+    final groups = <String, List<NodeInfo>>{
+      if (visible.isNotEmpty) selectedGroup?.name ?? '当前配置': visible,
+    };
     final chips = [
-      for (final group in [_all, ...allGroups])
+      FlvpChip(
+        label: '全部节点',
+        selected: _group == _all,
+        onTap: () => setState(() => _group = _all),
+      ),
+      for (final group in store.policyGroups)
         FlvpChip(
-          label: group,
-          selected: _group == group,
-          onTap: () => setState(() => _group = group),
+          label: group.name,
+          selected: _group == group.id,
+          onTap: () => setState(() => _group = group.id),
         ),
     ];
     final search = _SearchBar(
@@ -75,54 +97,11 @@ class _FlvpNodesPageState extends State<FlvpNodesPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 20,
           children: [
-            if (store.policyGroups.isNotEmpty) ...[
+            if (selectedGroup != null && selectedGroup.type != 'select')
               Text(
-                '规则模式按策略组分流；下方节点选择用于全局模式。',
+                '${selectedGroup.type} · 内核自动选择',
                 style: flvpText(12, color: colors.ink3),
               ),
-              for (final group in store.policyGroups)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
-                  children: [
-                    Text(
-                      '${group.name} · ${group.type}',
-                      style: flvpText(13, color: colors.ink2),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (group.type == 'select')
-                      DropdownButtonFormField<String>(
-                        key: ValueKey('${group.id}:${group.selectedId}'),
-                        initialValue: group.selectedId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        items: [
-                          for (final member in group.members.entries)
-                            DropdownMenuItem(
-                              value: member.key,
-                              child: Text(
-                                member.value,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) {
-                            store.selectGroupMember(group.id, value);
-                          }
-                        },
-                      )
-                    else
-                      Text(
-                        '${group.members.length} 个成员 · 内核自动选择',
-                        style: flvpText(12, color: colors.ink3),
-                      ),
-                  ],
-                ),
-            ],
             if (mobile)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,12 +190,59 @@ class _FlvpNodesPageState extends State<FlvpNodesPage> {
     List<NodeInfo> nodes,
     bool twoColumns,
   ) {
-    Widget row(NodeInfo node) => _NodeRow(
-      node: node,
-      selected: node.id == store.selectedNodeId,
-      testing: store.testing,
-      onSelect: () => store.selectNode(node.id),
-    );
+    final group = store.policyGroups.where((g) => g.id == _group).firstOrNull;
+    if (!identical(_rowStore, store)) {
+      _rowStore = store;
+      _rows.clear();
+    }
+    final visibleIds = nodes.map((n) => n.id).toSet();
+    _rows.removeWhere((id, _) => !visibleIds.contains(id));
+    final testable = store.nodes
+        .where((n) => n.proto != 'DIRECT')
+        .map((n) => n.id)
+        .toSet();
+    Widget row(NodeInfo node) {
+      final selected = node.id == (group?.selectedId ?? store.selectedNodeId);
+      final switching =
+          selected &&
+          (group == null
+              ? store.pendingNodeId != null
+              : store.groupSelectionPending(group.id));
+      final testing = store.testingNodeIds.contains(node.id);
+      final canTest = (!store.testing || testing) && testable.contains(node.id);
+      final canSelect = group == null || group.type == 'select';
+      final inputs = (
+        node.name,
+        node.proto,
+        node.region,
+        node.latency,
+        selected,
+        switching,
+        testing,
+        canTest,
+        canSelect,
+        group?.id,
+      );
+      final cached = _rows[node.id];
+      if (cached?.inputs == inputs) return cached!.widget;
+      // Only changed rows rebuild on selection, polling or latency updates.
+      // Theme dependencies still rebuild normally through the inherited scope.
+      final widget = _NodeRow(
+        node: node,
+        selected: selected,
+        switching: switching,
+        testing: testing,
+        onTest: canTest ? () => store.testNode(node.id) : null,
+        onSelect: group == null
+            ? () => store.selectNode(node.id)
+            : group.type == 'select'
+            ? () => store.selectGroupMember(group.id, node.id)
+            : null,
+      );
+      _rows[node.id] = (inputs: inputs, widget: widget);
+      return widget;
+    }
+
     // `@3xl:grid-cols-2 @3xl:[&>:only-child]:col-span-2`, gap-0.5.
     if (!twoColumns || nodes.length < 2) {
       return Column(
@@ -354,13 +380,17 @@ class _NodeRow extends StatelessWidget {
     required this.node,
     required this.selected,
     required this.testing,
+    this.switching = false,
+    this.onTest,
     required this.onSelect,
   });
 
   final NodeInfo node;
   final bool selected;
   final bool testing;
-  final VoidCallback onSelect;
+  final bool switching;
+  final VoidCallback? onTest;
+  final VoidCallback? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -430,7 +460,7 @@ class _NodeRow extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        node.proto,
+                        switching ? '${node.proto} · 切换中…' : node.proto,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: flvpText(
@@ -444,7 +474,30 @@ class _NodeRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                FlvpLatencyBadge(ms: node.latency, testing: testing),
+                if (onTest == null)
+                  FlvpLatencyBadge(ms: node.latency, testing: testing)
+                else
+                  Semantics(
+                    button: true,
+                    label: testing ? '停止测速 ${node.name}' : '测试延迟 ${node.name}',
+                    child: Tooltip(
+                      message: testing ? '停止测速' : '测试此节点',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onTest,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 12,
+                            horizontal: 4,
+                          ),
+                          child: FlvpLatencyBadge(
+                            ms: node.latency,
+                            testing: testing,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

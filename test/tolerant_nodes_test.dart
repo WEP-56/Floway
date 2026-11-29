@@ -1,11 +1,51 @@
 import 'dart:convert';
 
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const importer = ConfigurationImporter();
+
+  test('Clash empty optional fields remain unset while invalid flow and missing credentials are rejected', () {
+    const text = '''
+proxies:
+  - {name: null-flow, type: vless, server: example.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, flow: null, tls: null, alpn: null, ws-opts: null}
+  - {name: empty-flow, type: vless, server: example.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, flow: ''}
+  - {name: vision, type: vless, server: example.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, tls: true, flow: xtls-rprx-vision}
+  - {name: invalid-flow, type: vless, server: example.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, flow: 42}
+  - {name: unsupported-flow, type: vless, server: example.test, port: 443, uuid: 11111111-1111-1111-1111-111111111111, flow: unsupported}
+  - {name: missing-uuid, type: vless, server: example.test, port: 443, uuid: null}
+  - {name: missing-password, type: trojan, server: example.test, port: 443, password: null}
+''';
+    final warnings = <String>[];
+    final profile = importer.parse(
+      text,
+      name: 'empty optional values',
+      warnings: warnings,
+    );
+    expect(profile.nodes.map((node) => node.displayName), [
+      'null-flow',
+      'empty-flow',
+      'vision',
+    ]);
+    expect(
+      profile.nodes.take(2).every((node) => node.options.flow == null),
+      true,
+    );
+    expect(profile.nodes.last.options.flow, 'xtls-rprx-vision');
+    expect(warnings.where((warning) => warning.contains('已跳过')).length, 4);
+    final proxies =
+        jsonDecode(
+              const ConfigCompiler().compile(profile, mixedPort: 17890).text,
+            )['proxies']
+            as List;
+    expect(
+      proxies.take(2).every((node) => !(node as Map).containsKey('flow')),
+      true,
+    );
+    expect(proxies.first.values, isNot(contains(null)));
+  });
 
   test('真实订阅的 TLS 指纹、ws 早期数据、非 ASCII sni 只降级字段', () {
     const text = '''
@@ -44,10 +84,7 @@ rules:
     expect(warnings.any((w) => w.contains('client-fingerprint')), isTrue);
     expect(warnings.any((w) => w.contains('max-early-data')), isTrue);
     expect(warnings.any((w) => w.contains('sni')), isTrue);
-    final compiled = const ConfigCompiler().compile(
-      profile,
-      mixedPort: 17890,
-    );
+    final compiled = const ConfigCompiler().compile(profile, mixedPort: 17890);
     expect(compiled.text, contains('MATCH,DIRECT'));
   });
 
@@ -89,10 +126,7 @@ rules:
       }),
       name: 'json',
     );
-    final compiled = const ConfigCompiler().compile(
-      profile,
-      mixedPort: 17890,
-    );
+    final compiled = const ConfigCompiler().compile(profile, mixedPort: 17890);
     expect(jsonDecode(compiled.text), isA<Map<String, dynamic>>());
   });
 }

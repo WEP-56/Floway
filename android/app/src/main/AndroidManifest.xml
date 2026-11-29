@@ -1,16 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application
-        android:label="FLVPcore"
+        android:label="Floway"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <service android:name=".ProxyService" android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
             android:stopWithTask="false" android:foregroundServiceType="specialUse">
+            <intent-filter><action android:name="android.net.VpnService" /></intent-filter>
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-started loopback HTTP and SOCKS proxy for applications explicitly configured to use it; persists until user stops it. This service does not implement VPN capture." />
+                android:value="User-authorized VPN routes device traffic through the selected proxy using vp_core. Runs until stopped or VPN permission is revoked." />
         </service>
         <activity
             android:name=".MainActivity"

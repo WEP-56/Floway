@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/rule_providers.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/rule_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -78,7 +78,10 @@ void main() {
     expect(await store.activate('other'), isFalse);
 
     final profile = importer.parse(_clash, name: 'Provider');
-    expect(profile.rules.map((rule) => rule.coreType), ['RULE-SET', 'RULE-SET']);
+    expect(profile.rules.map((rule) => rule.coreType), [
+      'RULE-SET',
+      'RULE-SET',
+    ]);
     expect(profile.rules.map((rule) => rule.value), ['ads', 'cn']);
     final compiled = const ConfigCompiler().compile(
       profile,

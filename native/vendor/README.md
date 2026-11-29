@@ -1,5 +1,11 @@
 # vp_core selective vendoring
 
+**The older patches below are archived as of 2026-11-29.** The active host pins vp_core v1.7.10
+(`c88e1a5754a6aa1884e608426f5d80652ecc0649`) with the Android-only A001/A002
+patches in [android-vpn](android-vpn/README.md). The source
+below is retained for history and is not compiled into the current app. Its
+P001/P002 build IDs and reproduction commands describe the old 1.1.0 host.
+
 `vp-protocol/` and `vp-dns/` are copied from mateo-ki/vp_core at
 `fa3e7430371930c440ffb1bdccc6869c63554a34` (v1.1.0), except the patches below.
 The upstream Cargo package declares MIT. Its repository at this commit does

@@ -1,5 +1,5 @@
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/transport.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _CapsTransport implements HostTransport {

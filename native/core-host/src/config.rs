@@ -25,7 +25,10 @@ pub struct Rejected {
 
 impl Rejected {
     fn config(message: String) -> Self {
-        Self { code: "CONFIG_REJECTED", message }
+        Self {
+            code: "CONFIG_REJECTED",
+            message,
+        }
     }
 }
 
@@ -53,10 +56,13 @@ impl PreparedConfig {
             .map_err(|_| Rejected::config("Invalid snapshot arguments".into()))?;
         let hash = format!("{:x}", Sha256::digest(args.config.as_bytes()));
         if args.revision == 0 || args.config_hash != hash {
-            return Err(Rejected::config("Snapshot revision or SHA-256 is invalid".into()));
+            return Err(Rejected::config(
+                "Snapshot revision or SHA-256 is invalid".into(),
+            ));
         }
         let validated = validate(&args.config).map_err(Rejected::config)?;
-        if validated.tun_enabled && !crate::elevation::is_elevated() {
+        if validated.tun_enabled && cfg!(target_os = "windows") && !crate::elevation::is_elevated()
+        {
             return Err(Rejected {
                 code: "TUN_REQUIRES_ADMIN",
                 message: "TUN 需要管理员协助进程；请先安装并启动协助进程后重试".into(),
@@ -337,10 +343,9 @@ pub fn validate(text: &str) -> Result<Validated, String> {
     if text.len() > 1024 * 1024 {
         return Err("Runtime configuration exceeds 1 MiB".into());
     }
-    let cfg: OrdinaryConfig = serde_json::from_str(text)
-        .map_err(|error| {
-            format!("Configuration contains invalid or unsupported fields: {error}")
-        })?;
+    let cfg: OrdinaryConfig = serde_json::from_str(text).map_err(|error| {
+        format!("Configuration contains invalid or unsupported fields: {error}")
+    })?;
     if cfg.mixed_port == 0
         || cfg.allow_lan
         || cfg.bind_address != "127.0.0.1"
@@ -456,6 +461,10 @@ pub fn validate(text: &str) -> Result<Validated, String> {
             || cfg.proxies.iter().any(|proxy| proxy.name == name)
     };
     let providers = load_providers()?;
+    let providers: HashMap<_, _> = providers
+        .into_iter()
+        .map(|(name, (behavior, text))| (name, (behavior, text.into_bytes())))
+        .collect();
     vp_rule::compile(
         &upstream.rules,
         &vp_rule::CompileEnv {
@@ -480,7 +489,7 @@ pub fn validate(text: &str) -> Result<Validated, String> {
 
 fn load_providers() -> Result<HashMap<String, (vp_rule::provider::Behavior, String)>, String> {
     let mut providers = HashMap::new();
-    let Some(base) = std::env::var_os("FLVP_APP_SUPPORT_DIR").map(std::path::PathBuf::from) else {
+    let Some(base) = crate::app_support_root() else {
         return Ok(providers);
     };
     let dir = base.join("providers");

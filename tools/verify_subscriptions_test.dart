@@ -7,11 +7,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yaml/yaml.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/core/transport.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/core/transport.dart';
 
 void main() {
   test('real subscription protocol probes (no system proxy changes)', () async {

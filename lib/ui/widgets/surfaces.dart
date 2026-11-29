@@ -44,7 +44,9 @@ class FlvpCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: color ?? colors.surface,
             borderRadius: BorderRadius.circular(radius),
-            boxShadow: hovered ? (hoverShadow ?? shadow ?? FlvpElevation.card) : (shadow ?? FlvpElevation.card),
+            boxShadow: hovered
+                ? (hoverShadow ?? shadow ?? FlvpElevation.card)
+                : (shadow ?? FlvpElevation.card),
           ),
           child: child,
         );
@@ -84,7 +86,11 @@ class FlvpSectionLabel extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: flvpText(13, weight: FontWeight.w600, color: colors.primary),
+              style: flvpText(
+                13,
+                weight: FontWeight.w600,
+                color: colors.primary,
+              ),
             ),
           ),
           trailing!,
@@ -233,9 +239,10 @@ class FlvpKbd extends StatelessWidget {
 
 /// `StatusPill` — running indicator with a breathing dot.
 class FlvpStatusPill extends StatefulWidget {
-  const FlvpStatusPill({super.key, required this.running});
+  const FlvpStatusPill({super.key, required this.running, this.label});
 
   final bool running;
+  final String? label;
 
   @override
   State<FlvpStatusPill> createState() => _FlvpStatusPillState();
@@ -288,7 +295,7 @@ class _FlvpStatusPillState extends State<FlvpStatusPill>
           ),
           const SizedBox(width: 8),
           Text(
-            widget.running ? '运行中' : '已停止',
+            widget.label ?? (widget.running ? '运行中' : '已停止'),
             style: flvpText(
               12.5,
               weight: FontWeight.w600,
@@ -326,10 +333,7 @@ class FlvpChip extends StatelessWidget {
           child: AnimatedContainer(
             duration: FlvpMotion.control,
             height: 32,
-            padding: EdgeInsets.only(
-              left: selected ? 8 : 12,
-              right: 12,
-            ),
+            padding: EdgeInsets.only(left: selected ? 8 : 12, right: 12),
             decoration: BoxDecoration(
               color: selected ? colors.scontainer : colors.surf2,
               borderRadius: BorderRadius.circular(10),
@@ -338,7 +342,12 @@ class FlvpChip extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (selected) ...[
-                  FlvpIcon('Check', size: 15, strokeWidth: 2.6, color: colors.onscontainer),
+                  FlvpIcon(
+                    'Check',
+                    size: 15,
+                    strokeWidth: 2.6,
+                    color: colors.onscontainer,
+                  ),
                   const SizedBox(width: 6),
                 ],
                 Text(

@@ -7,13 +7,13 @@ import '../icons/flvp_icon.dart';
 import '../nav.dart';
 import '../pages/dashboard_page.dart';
 import '../pages/import_sub_modal.dart';
+import '../pages/info_page.dart';
 import '../pages/nodes_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/subscriptions_page.dart';
 import '../store/design_store.dart';
 import '../store/store_scope.dart';
 import '../widgets/controls.dart';
-import '../widgets/data_display.dart';
 import '../widgets/feedback.dart';
 import '../widgets/page_entrance.dart';
 import '../widgets/ripple.dart';
@@ -94,8 +94,10 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
     final toast = store.toast;
     final statusHeight = widget.mock ? 44.0 : padding.top;
     final bottomInset = widget.mock ? 0.0 : padding.bottom;
-    final navHeight = 80 + (bottomInset > 6 ? bottomInset : 6.0);
-
+    // 悬浮 dock：与屏幕边缘留出间距，内容从它下面穿过去。
+    const dockHeight = 64.0;
+    final dockBottom = 10 + (bottomInset > 0 ? bottomInset : 8.0);
+    final dockTop = dockBottom + dockHeight;
     return FlvpModalHost(
       key: _host,
       child: LayoutBuilder(
@@ -117,7 +119,7 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                         else
                           SizedBox(height: statusHeight),
                         SizedBox(
-                          height: 56,
+                          height: 48,
                           child: Padding(
                             padding: const EdgeInsets.only(left: 20, right: 8),
                             child: Row(
@@ -125,32 +127,34 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                                 AnimatedSlide(
                                   duration: FlvpMotion.shape,
                                   curve: FlvpMotion.easeEmph,
-                                  offset: collapsed ? Offset.zero : const Offset(0, 8 / 19),
+                                  offset: collapsed
+                                      ? Offset.zero
+                                      : const Offset(0, 8 / 17),
                                   child: AnimatedOpacity(
                                     duration: FlvpMotion.shape,
                                     curve: FlvpMotion.easeEmph,
                                     opacity: collapsed ? 1 : 0,
                                     child: Text(
                                       flvpPageTitles[_page]!,
-                                      style: flvpText(19, color: colors.ink),
+                                      style: flvpText(17, color: colors.ink),
                                     ),
                                   ),
                                 ),
                                 const Spacer(),
-                                if (_page == FlvpPageKey.nodes)
+                                if (_page == FlvpPageKey.proxies)
                                   FlvpIconButton(
-                                    label: '测试延迟',
-                                    dimension: 44,
+                                    label: store.testing ? '停止测速' : '测试延迟',
+                                    dimension: 40,
                                     onPressed: store.testNodes,
-                                    icon: FlvpSpin(
-                                      active: store.testing,
-                                      child: const FlvpIcon('RefreshCw', size: 20),
+                                    icon: FlvpIcon(
+                                      store.testing ? 'Square' : 'RefreshCw',
+                                      size: 20,
                                     ),
                                   ),
-                                if (_page == FlvpPageKey.subs)
+                                if (_page == FlvpPageKey.profiles)
                                   FlvpIconButton(
                                     label: '更新全部订阅',
-                                    dimension: 44,
+                                    dimension: 40,
                                     onPressed: store.refreshAllSubs,
                                     icon: const FlvpIcon('RefreshCw', size: 20),
                                   ),
@@ -164,20 +168,34 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                   // content — large title scrolls away, small title fades in
                   Expanded(
                     child: ScrollConfiguration(
-                      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                      behavior: ScrollConfiguration.of(context)
+                          .copyWith(scrollbars: false),
                       child: SingleChildScrollView(
                         controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 124),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          0,
+                          16,
+                          dockTop +
+                              (_page == FlvpPageKey.profiles
+                                  ? 84 + (toast != null ? 68 : 0)
+                                  : 16),
+                        ),
                         child: FlvpPageEntrance(
                           key: ValueKey(_page),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(4, 0, 4, 20),
+                                padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
                                 child: Text(
                                   flvpPageTitles[_page]!,
-                                  style: flvpText(32, height: 1.25, letterSpacing: -0.8, color: colors.ink),
+                                  style: flvpText(
+                                    26,
+                                    height: 1.2,
+                                    letterSpacing: -0.6,
+                                    color: colors.ink,
+                                  ),
                                 ),
                               ),
                               switch (_page) {
@@ -185,9 +203,20 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                                   platform: FlvpPlatform.mobile,
                                   onNavigate: _go,
                                 ),
-                                FlvpPageKey.nodes => const FlvpNodesPage(platform: FlvpPlatform.mobile),
-                                FlvpPageKey.subs => const FlvpSubscriptionsPage(platform: FlvpPlatform.mobile),
-                                FlvpPageKey.settings => const FlvpSettingsPage(platform: FlvpPlatform.mobile),
+                                FlvpPageKey.proxies => const FlvpNodesPage(
+                                  platform: FlvpPlatform.mobile,
+                                ),
+                                FlvpPageKey.profiles =>
+                                  const FlvpSubscriptionsPage(
+                                    platform: FlvpPlatform.mobile,
+                                  ),
+                                FlvpPageKey.info => const FlvpInfoPage(
+                                  platform: FlvpPlatform.mobile,
+                                ),
+                                FlvpPageKey.settings => FlvpSettingsPage(
+                                  platform: FlvpPlatform.mobile,
+                                  onNavigate: _go,
+                                ),
                               },
                             ],
                           ),
@@ -198,40 +227,30 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                 ],
               ),
               // MD3 extended FAB — shrinks while scrolling, moves up for snackbars
-              if (_page == FlvpPageKey.subs)
+              if (_page == FlvpPageKey.profiles)
                 AnimatedPositioned(
                   duration: FlvpMotion.fab,
                   curve: FlvpMotion.easeEmph,
                   right: 16,
-                  bottom: (toast != null ? 166 : 100) + bottomInset,
+                  bottom: dockTop + 12 + (toast != null ? 56 + 12 : 0),
                   child: _ExtendedFab(
                     collapsed: _scrollY > 24,
                     onTap: _openImport,
                   ),
                 ),
-              // MD3 navigation bar
+              // 悬浮 dock：圆角、留白、投影，内容从下面穿过
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  height: navHeight,
-                  padding: EdgeInsets.fromLTRB(8, 12, 8, bottomInset),
-                  color: colors.frame,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final item in flvpNavItems)
-                        _NavItem(
-                          key: ValueKey('nav-${item.key.name}'),
-                          icon: item.icon,
-                          label: item.label,
-                          active: _page == item.key,
-                          onTap: () => _go(item.key),
-                        ),
-                    ],
-                  ),
+                left: 12,
+                right: 12,
+                bottom: dockBottom,
+                child: _FloatingDock(
+                  height: dockHeight,
+                  items: flvpMobileNavItems,
+                  isActive: (item) =>
+                      _page == item.key ||
+                      (item.key == FlvpPageKey.settings &&
+                          _page == FlvpPageKey.info),
+                  onTap: (item) => _go(item.key),
                 ),
               ),
               if (widget.mock)
@@ -256,7 +275,7 @@ class _FlvpMobileShellState extends State<FlvpMobileShell> {
                 Positioned(
                   left: 0,
                   right: 0,
-                  bottom: 100 + bottomInset,
+                  bottom: dockTop + 12,
                   child: Center(
                     child: FlvpSnackbar(
                       key: ValueKey(toast.id),
@@ -288,7 +307,7 @@ class _ExtendedFab extends StatelessWidget {
     final colors = FlvpThemeScope.colorsOf(context);
     return Semantics(
       button: true,
-      label: '导入订阅',
+      label: '添加配置',
       child: FlvpRipple(
         color: colors.onpcontainer,
         borderRadius: BorderRadius.circular(16),
@@ -311,19 +330,26 @@ class _ExtendedFab extends StatelessWidget {
                   width: 56,
                   height: 56,
                   child: Center(
-                    child: FlvpIcon('Plus', size: 24, color: colors.onpcontainer),
+                    child: FlvpIcon(
+                      'Plus',
+                      size: 24,
+                      color: colors.onpcontainer,
+                    ),
                   ),
                 ),
-                AnimatedOpacity(
-                  duration: FlvpMotion.control,
-                  opacity: collapsed ? 0 : 1,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 20),
-                    child: Text(
-                      '导入订阅',
-                      maxLines: 1,
-                      softWrap: false,
-                      style: flvpText(14.5, color: colors.onpcontainer),
+                Expanded(
+                  child: AnimatedOpacity(
+                    duration: FlvpMotion.control,
+                    opacity: collapsed ? 0 : 1,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 20),
+                      child: Text(
+                        '添加配置',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.clip,
+                        style: flvpText(14.5, color: colors.onpcontainer),
+                      ),
                     ),
                   ),
                 ),
@@ -336,8 +362,52 @@ class _ExtendedFab extends StatelessWidget {
   }
 }
 
-class _NavItem extends StatelessWidget {
-  const _NavItem({
+/// 悬浮圆角 dock：与屏幕边缘留白、带投影，四项等宽。
+class _FloatingDock extends StatelessWidget {
+  const _FloatingDock({
+    required this.height,
+    required this.items,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  final double height;
+  final List<FlvpNavItem> items;
+  final bool Function(FlvpNavItem item) isActive;
+  final ValueChanged<FlvpNavItem> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = FlvpThemeScope.colorsOf(context);
+    return Container(
+      height: height,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: colors.dialog,
+        borderRadius: BorderRadius.circular(26),
+        boxShadow: FlvpElevation.float,
+        border: Border.all(color: colors.hair),
+      ),
+      child: Row(
+        children: [
+          for (final item in items)
+            Expanded(
+              child: _DockItem(
+                key: ValueKey('nav-${item.key.name}'),
+                icon: item.icon,
+                label: item.label,
+                active: isActive(item),
+                onTap: () => onTap(item),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockItem extends StatelessWidget {
+  const _DockItem({
     super.key,
     required this.icon,
     required this.label,
@@ -353,63 +423,47 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = FlvpThemeScope.colorsOf(context);
-    return FlvpRipple(
-      color: active ? colors.onscontainer : colors.ink,
-      surface: const Rect.fromLTWH(6, 0, 64, 32),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Semantics(
-          button: true,
-          selected: active,
-          label: label,
-          child: SizedBox(
-            width: 76,
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      child: FlvpRipple(
+        color: active ? colors.onprimary : colors.ink,
+        borderRadius: BorderRadius.circular(16),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          // FlvpRipple 的 Stack 默认 topStart：不给 Center，整块内容会贴在
+          // 槽位左侧，四个图标看起来就不居中了。
+          child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              spacing: 4,
+              spacing: 3,
               children: [
-                SizedBox(
-                  width: 64,
-                  height: 32,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      AnimatedOpacity(
-                        duration: FlvpMotion.shape,
-                        curve: FlvpMotion.easeEmph,
-                        opacity: active ? 1 : 0,
-                        child: AnimatedScale(
-                          duration: FlvpMotion.shape,
-                          curve: FlvpMotion.easeEmph,
-                          scale: 1,
-                          child: AnimatedContainer(
-                            duration: FlvpMotion.shape,
-                            curve: FlvpMotion.easeEmph,
-                            width: active ? 64 : 64 * 0.4,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: colors.scontainer,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                        ),
-                      ),
-                      FlvpIcon(
-                        icon,
-                        size: 21,
-                        strokeWidth: active ? 2.3 : 1.9,
-                        color: active ? colors.onscontainer : colors.ink2,
-                      ),
-                    ],
+                AnimatedContainer(
+                  duration: FlvpMotion.shape,
+                  curve: FlvpMotion.easeEmph,
+                  width: 46,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: active ? colors.primary : const Color(0x00000000),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: FlvpIcon(
+                    icon,
+                    size: 19,
+                    strokeWidth: active ? 2.3 : 1.9,
+                    color: active ? colors.onprimary : colors.ink2,
                   ),
                 ),
                 Text(
                   label,
+                  maxLines: 1,
                   style: flvpText(
-                    12,
+                    10.5,
                     weight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? colors.ink : colors.ink2,
+                    color: active ? colors.primary : colors.ink3,
                   ),
                 ),
               ],
@@ -442,14 +496,28 @@ class _MockStatusBar extends StatelessWidget {
               children: [
                 Text(
                   clock,
-                  style: flvpText(14, weight: FontWeight.w600, color: colors.ink, tabular: true),
+                  style: flvpText(
+                    14,
+                    weight: FontWeight.w600,
+                    color: colors.ink,
+                    tabular: true,
+                  ),
                 ),
                 Row(
                   spacing: 6,
                   children: [
-                    CustomPaint(size: const Size(17, 11), painter: _SignalPainter(colors.ink)),
-                    CustomPaint(size: const Size(16, 11), painter: _WifiPainter(colors.ink)),
-                    CustomPaint(size: const Size(25, 12), painter: _BatteryPainter(colors.ink)),
+                    CustomPaint(
+                      size: const Size(17, 11),
+                      painter: _SignalPainter(colors.ink),
+                    ),
+                    CustomPaint(
+                      size: const Size(16, 11),
+                      painter: _WifiPainter(colors.ink),
+                    ),
+                    CustomPaint(
+                      size: const Size(25, 12),
+                      painter: _BatteryPainter(colors.ink),
+                    ),
                   ],
                 ),
               ],
@@ -538,21 +606,31 @@ class _BatteryPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(0.5, 0.5, 21, 11), const Radius.circular(3.2)),
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(0.5, 0.5, 21, 11),
+        const Radius.circular(3.2),
+      ),
       Paint()
         ..color = color.withValues(alpha: 0.4)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(const Rect.fromLTWH(2, 2, 15, 8), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(2, 2, 15, 8),
+        const Radius.circular(2),
+      ),
       Paint()..color = color,
     );
     canvas.drawPath(
       Path()
         ..moveTo(23.5, 4)
         ..lineTo(23.5, 8)
-        ..arcToPoint(const Offset(23.5, 4), radius: const Radius.circular(2.2), clockwise: false)
+        ..arcToPoint(
+          const Offset(23.5, 4),
+          radius: const Radius.circular(2.2),
+          clockwise: false,
+        )
         ..close(),
       Paint()..color = color.withValues(alpha: 0.4),
     );

@@ -1,5 +1,5 @@
-name: flvpcore
-description: "FLVPcore Windows and Android proxy client."
+name: floway
+description: "Floway Windows and Android client powered by vp_core."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1.0+1
+version: 0.1.0+3
 
 environment:
   sdk: ^3.13.5
@@ -40,6 +40,8 @@ dependencies:
   window_manager: ^0.5.2
   file_selector: ^1.1.0
   yaml: ^3.1.4
+  punycoder: ^0.3.0
+  unorm_dart: ^0.3.4
 
 dev_dependencies:
   flutter_test:
@@ -64,6 +66,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/branding/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

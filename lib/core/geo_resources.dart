@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'profile.dart';
+import 'operation_cancellation.dart';
 
 /// Geo 资源（geoip.dat / geosite.dat）的本地管理与按需获取。
 ///
@@ -21,10 +22,8 @@ class GeoResources {
 
   /// 默认来源：社区维护的 v2ray-rules-dat 发布包，体积与类别覆盖面稳定。
   static const sources = <String, String>{
-    geoip:
-        'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat',
-    geosite:
-        'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
+    geoip: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat',
+    geosite: 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat',
   };
 
   static const minBytes = 4 * 1024;
@@ -59,13 +58,19 @@ class GeoResources {
     Profile profile, {
     Future<List<int>> Function(Uri uri)? fetch,
     Duration timeout = const Duration(seconds: 120),
+    OperationCancellation? cancellation,
   }) async {
+    cancellation?.check();
     final missing = await missingFor(profile);
     if (missing.isEmpty) return;
     await root.create(recursive: true);
     for (final name in missing) {
       final uri = Uri.parse(sources[name]!);
-      final bytes = await (fetch ?? _download)(uri).timeout(timeout);
+      cancellation?.check();
+      final bytes = await (fetch != null
+          ? fetch(uri).timeout(timeout)
+          : _download(uri, cancellation: cancellation, timeout: timeout));
+      cancellation?.check();
       requireConfig(
         bytes.length >= minBytes && bytes.length <= maxBytes,
         'Geo 资源 $name 大小异常，已拒绝写入',
@@ -108,7 +113,9 @@ class GeoResources {
       'source': sources[name],
       'fetchedAt': DateTime.now().toUtc().toIso8601String(),
     };
-    final temporary = File('${meta.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    final temporary = File(
+      '${meta.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
     try {
       await temporary.writeAsString(jsonEncode(data), flush: true);
       if (await meta.exists()) await meta.delete();
@@ -118,30 +125,41 @@ class GeoResources {
     }
   }
 
-  Future<List<int>> _download(Uri uri) async {
+  Future<List<int>> _download(
+    Uri uri, {
+    OperationCancellation? cancellation,
+    required Duration timeout,
+  }) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
       ..autoUncompress = true;
+    final unsubscribe = cancellation?.onCancel(() => client.close(force: true));
     try {
-      final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'FLVPcore/0.1 geo');
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        throw ConfigurationException('Geo 资源下载失败：HTTP ${response.statusCode}');
-      }
-      final builder = <int>[];
-      await for (final chunk in response) {
-        builder.addAll(chunk);
-        if (builder.length > maxBytes) {
-          throw const ConfigurationException('Geo 资源超过大小上限，已中止下载');
+      return await (() async {
+        final request = await client.getUrl(uri);
+        request.headers.set(HttpHeaders.userAgentHeader, 'FLVPcore/0.1 geo');
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.ok) {
+          throw ConfigurationException(
+            'Geo 资源下载失败：HTTP ${response.statusCode}',
+          );
         }
-      }
-      return builder;
+        final builder = <int>[];
+        await for (final chunk in response) {
+          builder.addAll(chunk);
+          if (builder.length > maxBytes) {
+            throw const ConfigurationException('Geo 资源超过大小上限，已中止下载');
+          }
+        }
+        return builder;
+      })().timeout(timeout);
     } on ConfigurationException {
       rethrow;
     } on Object catch (error) {
+      cancellation?.check();
       throw ConfigurationException('Geo 资源下载失败：${error.runtimeType}');
     } finally {
+      unsubscribe?.call();
       client.close(force: true);
     }
   }

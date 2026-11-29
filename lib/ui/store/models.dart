@@ -62,8 +62,11 @@ class SubInfo {
     required this.expire,
     required this.updated,
     required this.active,
+    this.pending = false,
     this.remote = true,
     this.hasQuota = true,
+    this.warnings = const [],
+    this.nodeCount = 0,
   });
 
   final String id;
@@ -74,14 +77,18 @@ class SubInfo {
   final String expire;
   final String updated;
   final bool active;
+  final bool pending;
   final bool remote;
   final bool hasQuota;
+  final List<String> warnings;
+  final int nodeCount;
 
   SubInfo copyWith({
     double? used,
     double? total,
     String? updated,
     bool? active,
+    bool? pending,
   }) => SubInfo(
     id: id,
     name: name,
@@ -91,8 +98,11 @@ class SubInfo {
     expire: expire,
     updated: updated ?? this.updated,
     active: active ?? this.active,
+    pending: pending ?? this.pending,
     remote: remote,
     hasQuota: hasQuota,
+    warnings: warnings,
+    nodeCount: nodeCount,
   );
 }
 
@@ -183,8 +193,8 @@ class AppSettings {
 }
 
 const flvpAppVersion = '0.1.0';
-const flvpCoreVersion = 'vp_core 1.1.0 + P001';
-const flvpBuildDate = '2026-10-30';
+const flvpCoreVersion = 'vp_core 1.7.10';
+const flvpBuildDate = '2026-11-29';
 
 const List<NodeInfo> flvpInitialNodes = [
   NodeInfo(

@@ -14,10 +14,7 @@ impl GeoData {
     pub fn load() -> Self {
         let dir = std::env::var_os("FLVP_GEO_DIR")
             .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("FLVP_APP_SUPPORT_DIR")
-                    .map(|base| PathBuf::from(base).join("geo"))
-            });
+            .or_else(|| crate::app_support_root().map(|base| base.join("geo")));
         match dir {
             Some(dir) => Self::load_from(&dir),
             None => Self {

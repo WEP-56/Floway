@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
 
 import 'fake_host.dart';
 
@@ -36,6 +36,24 @@ void main() {
   tearDown(() async {
     c.dispose();
     await root.delete(recursive: true);
+  });
+
+  test('Android compiler policy is also used when committing and restoring snapshots', () async {
+    c.dispose();
+    final snapshots = SnapshotStore(
+      root,
+      compiler: const ConfigCompiler(allowTun: false),
+    );
+    c = ClientController(store: snapshots, bridge: CoreBridge(host));
+    await c.initialize();
+    await c.save(c.profile.copyWith(tun: const TunOptions(enabled: true)));
+    await c.connect();
+    expect(c.error, null);
+    expect(c.status.running, true);
+    expect(c.tunEnabled, false);
+    expect((await snapshots.loadProfile()).tun.enabled, true);
+    expect(await snapshots.hasPending(), false);
+    await c.stop();
   });
   test('disk failure after activation keeps actual settings and recoverable journal', () async {
     await c.connect();

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'compiler.dart';
 import 'profile.dart';
+import 'subscription_info.dart';
 
 enum ConfigurationSourceKind { remote, file, manual }
 
@@ -17,6 +18,8 @@ class ConfigurationSource {
     required this.selectedNodeId,
     required this.updatedAt,
     this.url,
+    this.subscriptionInfo,
+    this.warnings = const [],
   });
   final String id;
   final String name;
@@ -26,6 +29,8 @@ class ConfigurationSource {
   final String selectedNodeId;
   final DateTime updatedAt;
   final String? url;
+  final SubscriptionInfo? subscriptionInfo;
+  final List<String> warnings;
 
   ConfigurationSource withProfile(Profile value, String selection) =>
       ConfigurationSource(
@@ -37,6 +42,8 @@ class ConfigurationSource {
         selectedNodeId: selection,
         updatedAt: updatedAt,
         url: url,
+        subscriptionInfo: subscriptionInfo,
+        warnings: warnings,
       );
 
   void validate() {
@@ -77,6 +84,9 @@ class ConfigurationSource {
     'selectedNodeId': selectedNodeId,
     'updatedAt': updatedAt.toUtc().toIso8601String(),
     'url': url,
+    if (subscriptionInfo != null)
+      'subscriptionInfo': subscriptionInfo!.toJson(),
+    if (warnings.isNotEmpty) 'warnings': warnings,
   };
 
   factory ConfigurationSource.fromJson(Object? value) {
@@ -90,6 +100,8 @@ class ConfigurationSource {
       'selectedNodeId',
       'updatedAt',
       'url',
+      'subscriptionInfo',
+      'warnings',
     }, '配置来源');
     final original = jsonText(map, 'original');
     requireConfig(contentHash(original) == map['originalHash'], '来源快照摘要不匹配');
@@ -102,6 +114,14 @@ class ConfigurationSource {
       selectedNodeId: jsonText(map, 'selectedNodeId'),
       updatedAt: DateTime.parse(jsonText(map, 'updatedAt')),
       url: map['url'] as String?,
+      warnings: List<String>.unmodifiable(
+        (map['warnings'] as List?)?.cast<String>() ?? const [],
+      ),
+      subscriptionInfo: map['subscriptionInfo'] is Map<String, dynamic>
+          ? SubscriptionInfo.fromJson(
+              map['subscriptionInfo'] as Map<String, dynamic>,
+            )
+          : null,
     );
     source.validate();
     return source;
@@ -125,7 +145,12 @@ class ConfigurationLibrary {
     ConfigurationSource value, {
     bool activate = false,
   }) => ConfigurationLibrary(
-    sources: [...sources.where((s) => s.id != value.id), value],
+    // List order belongs to the library, not to selection or last update time.
+    // Replace in place so a future user-defined order survives every save.
+    sources: [
+      for (final source in sources) source.id == value.id ? value : source,
+      if (!sources.any((source) => source.id == value.id)) value,
+    ],
     activeId: activate ? value.id : activeId,
   );
   ConfigurationLibrary select(String id) {

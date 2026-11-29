@@ -1,13 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/ui/store/client_store.dart';
 
 import 'fake_host.dart';
 
@@ -40,6 +40,92 @@ void main() {
   });
   Future<void> import(String name, String text) =>
       c.importConfiguration(name, ConfigurationSourceKind.file, text: text);
+
+  test('switching, saving and refreshing preserve three-source order and saved custom order', () async {
+    const remote = '''
+proxies:
+  - {name: A1, type: http, server: a.test, port: 8080}
+  - {name: A2, type: http, server: a.test, port: 8081}
+proxy-groups:
+  - {name: Select, type: select, proxies: [A1, A2]}
+rules: ['MATCH,Select']
+''';
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      request.response.write(remote);
+      await request.response.close();
+    });
+    final ui = FlvpClientStore(c);
+    try {
+      await c.importConfiguration(
+        'A',
+        ConfigurationSourceKind.remote,
+        url: 'http://127.0.0.1:${server.port}/sub',
+      );
+      await import('B', 'http://b.test:8080');
+      await import('C', 'http://c.test:8080');
+      await ui.initializeClient();
+      final order = c.library.sources.map((source) => source.id).toList();
+      Future<void> checkOrder(List<String> expected) async {
+        expect(c.error, null);
+        expect(c.library.sources.map((source) => source.id), expected);
+        expect(ui.subs.map((sub) => sub.id), expected);
+        expect(
+          (await c.store.loadLibrary()).sources.map((source) => source.id),
+          expected,
+        );
+      }
+
+      for (final id in [order[1], order[0], order[2], order[0]]) {
+        ui.activateSub(id);
+        await ui.flushSettings();
+        await checkOrder(order);
+      }
+      await ui.selectNode(c.profile.nodes.last.id);
+      await ui.selectGroupMember(
+        c.profile.groups.single.id,
+        c.profile.nodes.last.id,
+      );
+      await checkOrder(order);
+      await ui.refreshSub(order[0]);
+      await checkOrder(order);
+      ui.activateSub(order[1]);
+      await ui.flushSettings();
+      await ui.refreshSub(order[0]);
+      await checkOrder(order);
+
+      // Persist an arbitrary order: future manual sorting must also survive.
+      final customOrder = [order[2], order[0], order[1]];
+      final custom = ConfigurationLibrary(
+        sources: [for (final id in customOrder) c.library.source(id)],
+        activeId: order[1],
+      );
+      await c.store.saveClientState(
+        c.profile,
+        c.mixedPort,
+        c.selectedNodeId,
+        library: custom,
+      );
+      await ui.initializeClient();
+      await checkOrder(customOrder);
+      ui.activateSub(order[0]);
+      await ui.flushSettings();
+      await ui.refreshSub(order[0]);
+      await checkOrder(customOrder);
+      expect(c.selectedNodeId, c.profile.nodes.last.id);
+      expect(c.profile.groups.single.selectedId, c.profile.nodes.last.id);
+      await import('D', 'http://d.test:8080');
+      final d = c.library.sources.last.id;
+      await ui.initializeClient();
+      await checkOrder([...customOrder, d]);
+      ui.removeSub(order[1]);
+      await ui.flushSettings();
+      await checkOrder([order[2], order[0], d]);
+    } finally {
+      ui.dispose();
+      await server.close(force: true);
+    }
+  });
 
   test(
     'sources persist snapshots, active scope and independent selections',

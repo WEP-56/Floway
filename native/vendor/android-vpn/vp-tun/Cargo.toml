@@ -1,0 +1,32 @@
+[package]
+name = "vp-tun"
+description = "TUN 设备与用户态网络栈（fake-ip 回射 / DNS 劫持 / 流量分发）"
+version = "1.7.10"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[dependencies]
+vp-common = { git = "https://github.com/mateo-ki/vp_core", rev = "c88e1a5754a6aa1884e608426f5d80652ecc0649" }
+vp-core = { git = "https://github.com/mateo-ki/vp_core", rev = "c88e1a5754a6aa1884e608426f5d80652ecc0649" }
+vp-dns = { git = "https://github.com/mateo-ki/vp_core", rev = "c88e1a5754a6aa1884e608426f5d80652ecc0649" }
+vp-transport = { git = "https://github.com/mateo-ki/vp_core", rev = "c88e1a5754a6aa1884e608426f5d80652ecc0649" }
+vp-rule = { git = "https://github.com/mateo-ki/vp_core", rev = "c88e1a5754a6aa1884e608426f5d80652ecc0649" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "fs"] }
+async-trait = "0.1"
+bytes = "1"
+tracing = "0.1"
+tun = { version = "0.8", features = ["async"] }
+etherparse = "0.17"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ipstack_android = { package = "ipstack", path = "../ipstack" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+ipstack = "1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[features]
+default = []

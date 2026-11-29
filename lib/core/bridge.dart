@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import 'snapshot_store.dart';
 import 'transport.dart';
+import 'capabilities.dart';
 
 enum CoreState {
   stopped,
@@ -9,6 +10,8 @@ enum CoreState {
   starting,
   running,
   applying,
+  switching,
+  recovering,
   stopping,
   failed,
 }
@@ -28,6 +31,10 @@ class CoreStatus {
     this.systemProxyRecoveryError,
     this.tunEnabled = false,
     this.tunRecovery,
+    this.runtimeError,
+    this.networkRecovery,
+    this.networkRevision = 0,
+    this.networkHandle = 0,
   });
   final CoreState state;
   final int generation;
@@ -42,7 +49,12 @@ class CoreStatus {
   final String? systemProxyRecoveryError;
   final bool tunEnabled;
   final String? tunRecovery;
-  bool get running => state == CoreState.running;
+  final String? runtimeError;
+  final String? networkRecovery;
+  final int networkRevision, networkHandle;
+  // The VPN is still user-enabled while awaiting physical network recovery.
+  bool get running =>
+      state == CoreState.running || state == CoreState.recovering;
 
   factory CoreStatus.fromJson(Map<String, dynamic> json) => CoreStatus(
     state: CoreState.values.byName(json['state'] as String),
@@ -58,6 +70,10 @@ class CoreStatus {
     systemProxyRecoveryError: json['systemProxyRecoveryError'] as String?,
     tunEnabled: json['tunEnabled'] as bool? ?? false,
     tunRecovery: json['tunRecovery'] as String?,
+    runtimeError: json['runtimeError'] as String?,
+    networkRecovery: json['networkRecovery'] as String?,
+    networkRevision: json['networkRevision'] as int? ?? 0,
+    networkHandle: json['networkHandle'] as int? ?? 0,
   );
 }
 
@@ -76,6 +92,9 @@ class CoreBridge {
   HostTransport transport;
   CoreStatus status = const CoreStatus();
   Map<String, dynamic>? capabilities;
+  CoreCapabilities get features => CoreCapabilities.fromJson(capabilities);
+  final List<CoreOperationEvent> _events = [];
+  List<CoreOperationEvent> get events => List.unmodifiable(_events);
 
   /// TUN 需要切换到管理员协助进程，切换后旧连接与状态都作废。
   Future<void> switchTransport(HostTransport next) async {
@@ -91,6 +110,41 @@ class CoreBridge {
     String operation, [
     Map<String, Object?> arguments = const {},
   ]) async {
+    final clock = Stopwatch()..start();
+    var succeeded = false;
+    String? errorCode;
+    try {
+      final result = await _send(operation, arguments);
+      succeeded = true;
+      return result;
+    } on CoreFailure catch (error) {
+      errorCode = error.code;
+      rethrow;
+    } catch (_) {
+      errorCode = 'HOST_TRANSPORT';
+      rethrow;
+    } finally {
+      // Successful polls are intentionally omitted so useful transitions stay
+      // visible. A failed poll is retained for diagnosing a lost host.
+      if (!{'status', 'pollProbe'}.contains(operation) || !succeeded) {
+        _events.add(
+          CoreOperationEvent(
+            operation: operation,
+            at: DateTime.now(),
+            elapsed: clock.elapsed,
+            succeeded: succeeded,
+            errorCode: errorCode,
+          ),
+        );
+        if (_events.length > 100) _events.removeAt(0);
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _send(
+    String operation,
+    Map<String, Object?> arguments,
+  ) async {
     final response = await transport.request({
       'requestId': const Uuid().v4(),
       'operation': operation,
@@ -99,7 +153,8 @@ class CoreBridge {
       'arguments': arguments,
     });
     if (response['ok'] != true) {
-      if (response['status'] is Map<String, dynamic>) {
+      if (!{'startProbe', 'pollProbe', 'cancelProbe'}.contains(operation) &&
+          response['status'] is Map<String, dynamic>) {
         status = CoreStatus.fromJson(
           response['status'] as Map<String, dynamic>,
         );
@@ -115,12 +170,19 @@ class CoreBridge {
       );
     }
     final result = response['result'] as Map<String, dynamic>;
-    if (operation != 'capabilities') status = CoreStatus.fromJson(result);
+    if (operation != 'capabilities' &&
+        !{'startProbe', 'pollProbe', 'cancelProbe'}.contains(operation)) {
+      status = CoreStatus.fromJson(
+        operation == 'probe'
+            ? result['status'] as Map<String, dynamic>
+            : result,
+      );
+    }
     return result;
   }
 
   /// 与宿主 CONTRACT_VERSION 保持一致；旧宿主会直接报错而不是拖到启动阶段。
-  static const contractVersion = 2;
+  static const contractVersion = 5;
 
   Future<void> initialize() async {
     capabilities = await _request('capabilities');
@@ -128,7 +190,7 @@ class CoreBridge {
       capabilities = null;
       throw const CoreFailure(
         'HOST_OUTDATED',
-        '原生宿主与当前界面版本不一致：请运行 tools/build_windows.ps1 重新构建后再启动',
+        '原生宿主与当前界面版本不一致，请安装配套构建的应用后重试',
         null,
       );
     }
@@ -143,8 +205,39 @@ class CoreBridge {
   Future<void> start(RuntimeSnapshot snapshot) =>
       _request('start', snapshot.arguments).then((_) {});
   Future<void> apply(RuntimeSnapshot snapshot) =>
-      _request('apply', snapshot.arguments).then((_) {});
+      features.applyStrategy == ApplyStrategy.unavailable
+      ? Future.error(
+          const CoreFailure('APPLY_UNSUPPORTED', '当前宿主未声明配置应用方式，请重新构建宿主', null),
+        )
+      : _request('apply', snapshot.arguments).then((_) {});
   Future<void> stop() => _request('stop').then((_) {});
+  Future<void> select(RuntimeSnapshot snapshot) =>
+      _request('select', snapshot.arguments).then((_) {});
+  Future<String> startProbe(
+    RuntimeSnapshot snapshot,
+    List<String> names, {
+    String? url,
+  }) async {
+    final result = await _request('startProbe', {
+      'snapshot': snapshot.arguments,
+      'names': names,
+      'url': ?url,
+    });
+    return result['id'] as String;
+  }
+
+  Future<Map<String, dynamic>> pollProbe(String id) =>
+      _request('pollProbe', {'id': id});
+  Future<void> cancelProbe(String id) =>
+      _request('cancelProbe', {'id': id}).then((_) {});
+  Future<Map<String, int>> probe(List<String> names, {String? url}) async {
+    if (!features.delayTest) {
+      throw const CoreFailure('PROBE_UNSUPPORTED', '当前宿主未提供测速', null);
+    }
+    final result = await _request('probe', {'names': names, 'url': ?url});
+    return Map<String, int>.from(result['delays'] as Map);
+  }
+
   Future<void> setSystemProxy(bool enabled) =>
       _request(enabled ? 'enableSystemProxy' : 'disableSystemProxy')
           .then((_) {});

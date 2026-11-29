@@ -14,6 +14,8 @@ pub struct Dns {
     #[serde(default)]
     nameserver: Vec<String>,
     #[serde(default)]
+    default_nameserver: Vec<String>,
+    #[serde(default)]
     fallback: Vec<String>,
     fallback_filter: Option<Filter>,
 }
@@ -36,6 +38,7 @@ impl Dns {
                 || self.enhanced_mode.is_some()
                 || self.fake_ip_range.is_some()
                 || !self.nameserver.is_empty()
+                || !self.default_nameserver.is_empty()
                 || !self.fallback.is_empty()
                 || self.fallback_filter.is_some()
             {
@@ -65,12 +68,22 @@ impl Dns {
                 return Err(error());
             }
         }
-        for list in [&self.nameserver, &self.fallback] {
+        for list in [&self.nameserver, &self.fallback, &self.default_nameserver] {
             if list.len() > 16 || list.iter().collect::<HashSet<_>>().len() != list.len() {
                 return Err(error());
             }
             for server in list {
                 validate_server(server).map_err(|_| error())?;
+            }
+        }
+        for server in &self.default_nameserver {
+            if server
+                .split(':')
+                .next()
+                .and_then(|s| s.parse::<Ipv4Addr>().ok())
+                .is_none()
+            {
+                return Err(error());
             }
         }
         if let Some(f) = &self.fallback_filter {

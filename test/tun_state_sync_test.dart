@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// TUN 开关只改 profile 时，配置仓库里的活动条目会与运行源不一致。

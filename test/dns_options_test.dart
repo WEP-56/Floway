@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/profile.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/profile.dart';
 
 Map<String, dynamic> dnsDocument() => {
   'proxies': [
@@ -34,6 +34,22 @@ void main() {
   const importer = ConfigurationImporter(), compiler = ConfigCompiler();
   Profile parse(Map<String, dynamic> d, {List<String>? warnings}) =>
       importer.parse(jsonEncode(d), name: 'DNS test', warnings: warnings);
+  test(
+    'node bootstrap uses configured UDP DNS and persists explicit overrides',
+    () {
+      final document = dnsDocument();
+      document['dns']['nameserver'] = ['udp://127.0.0.1:5300'];
+      final derived = parse(document).dns.toRuntimeJson();
+      expect(derived['default-nameserver'], ['127.0.0.1:5300']);
+      document['dns']['default-nameserver'] = ['udp://127.0.0.1:5400'];
+      final profile = Profile.fromText(jsonEncode(parse(document).toJson()));
+      expect(profile.dns.toRuntimeJson()['default-nameserver'], [
+        '127.0.0.1:5400',
+      ]);
+      document['dns']['default-nameserver'] = ['https://dns.example.test'];
+      expect(() => parse(document), throwsA(isA<ConfigurationException>()));
+    },
+  );
   test('custom DNS preserves typed fields through compilation, modes and persistence', () {
     final document = dnsDocument();
     final profile = parse(document);
@@ -123,7 +139,6 @@ void main() {
       (d) => d['enhanced-mode'] = 'bogus',
       (d) => d['listen'] = '127.0.0.1:53',
       (d) => d['respect-rules'] = false,
-      (d) => d['default-nameserver'] = ['1.1.1.1'],
       (d) => d['nameserver-policy'] = {'+.example.test': '1.1.1.1'},
       (d) => d['fallback-filter']['geoip'] = true,
       (d) => d['fallback-filter'].remove('geoip'),

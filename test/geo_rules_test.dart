@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/geo_resources.dart';
-import 'package:flvpcore/core/profile.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/geo_resources.dart';
+import 'package:floway/core/profile.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -31,10 +31,7 @@ void main() {
 
   test('Geo rules are imported and compiled for the kernel', () {
     final profile = importer.parse(_clash, name: 'Geo');
-    expect(profile.rules.map((rule) => rule.coreType), [
-      'GEOIP',
-      'GEOSITE',
-    ]);
+    expect(profile.rules.map((rule) => rule.coreType), ['GEOIP', 'GEOSITE']);
     expect(profile.rules.first.value, 'CN');
     final compiled = const ConfigCompiler().compile(
       profile,
@@ -80,9 +77,9 @@ void main() {
     expect(requested.length, 2);
     expect(await geo.file(GeoResources.geoip).length(), 8192);
     expect(await geo.file(GeoResources.geosite).length(), 8192);
-    final meta =
-        jsonDecode(await File(p.join(dir.path, 'meta.json')).readAsString())
-            as Map<String, Object?>;
+    final meta = jsonDecode(
+      await File(p.join(dir.path, 'meta.json')).readAsString(),
+    ) as Map<String, Object?>;
     expect((meta[GeoResources.geoip] as Map)['size'], 8192);
     expect((meta[GeoResources.geosite] as Map)['sha256'], hasLength(64));
 

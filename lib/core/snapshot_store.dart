@@ -20,8 +20,15 @@ class RuntimeSnapshot {
 }
 
 class SnapshotStore {
-  SnapshotStore(this.root);
+  SnapshotStore(this.root, {ConfigCompiler? compiler})
+    : compiler =
+          compiler ??
+          ConfigCompiler(
+            allowTun: !Platform.isAndroid,
+            androidVpn: Platform.isAndroid,
+          );
   final Directory root;
+  final ConfigCompiler compiler;
 
   Future<void> initialize() async {
     await Directory(p.join(root.path, 'runtime')).create(recursive: true);
@@ -29,6 +36,16 @@ class SnapshotStore {
   }
 
   File _state(String name) => File(p.join(root.path, 'state', '$name.json'));
+
+  Future<Map<String, dynamic>> loadAppearance() async {
+    final file = _state('appearance');
+    if (!await file.exists()) return {};
+    final value = jsonDecode(await file.readAsString());
+    return value is Map<String, dynamic> ? value : {};
+  }
+
+  Future<void> saveAppearance(Map<String, String> settings) =>
+      _atomicJson(_state('appearance'), settings);
 
   Future<void> _atomicJson(File destination, Object value) async {
     final temporary = File('${destination.path}.${const Uuid().v4()}.tmp');
@@ -219,7 +236,7 @@ class SnapshotStore {
       profile,
       device['selectedNodeId'] as String?,
     );
-    final recompiled = const ConfigCompiler().compile(
+    final recompiled = compiler.compile(
       profile,
       mixedPort: device['mixedPort'] as int,
       selectedNodeId: device['selectedNodeId'] as String?,

@@ -28,6 +28,8 @@ String stateLabel(CoreState state) => switch (state) {
   CoreState.starting => '正在启动',
   CoreState.running => '本地代理运行中',
   CoreState.applying => '正在应用配置',
+  CoreState.switching => '正在切换节点',
+  CoreState.recovering => '正在恢复连接',
   CoreState.stopping => '正在停止',
   CoreState.failed => '启动失败或连接中断',
 };

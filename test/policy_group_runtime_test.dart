@@ -1,13 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/core/transport.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/core/transport.dart';
+import 'package:floway/ui/store/client_store.dart';
 
 Future<ServerSocket> policyUpstream(String label) async {
   final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -49,6 +50,8 @@ Future<String> policyRequest(int port, String host) async {
         .bind(socket)
         .join()
         .timeout(const Duration(seconds: 5));
+  } on TimeoutException {
+    throw TimeoutException('Proxy request to $host timed out');
   } finally {
     socket.destroy();
   }

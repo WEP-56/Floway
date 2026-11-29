@@ -1,194 +1,71 @@
 # Android 内核通信与生命周期
 
-状态：设计约定，尚未实现。首发只实现 Android 与 Windows；本文件不是“vp_core 已有官方 Android SDK”的说明。真实 C ABI 来自 [调研 S6](core-research.md)，平台规则见官方 [VPN 文档](https://developer.android.com/develop/connectivity/vpn)。
+更新：2026-11-29。当前实现使用 vp_core **1.7.10** / `c88e1a5754a6aa1884e608426f5d80652ecc0649`，宿主契约 **5**。平台适配参考基于 FlClash 的 Floway main；内核行为以 vp_core 源码为依据。本文替代早期 Android 设计草案，设备验收结果见 `android-development.md`。
 
-## 1. 核心决策：原生服务拥有内核
+## 连接链路
 
-采用 **Flutter/Dart → MethodChannel/EventChannel → Kotlin VpnService → 自建 JNI → libvpcore.so**。网络服务必须能在 Activity 销毁、Flutter engine 不存在时独立运行；不把内核生命周期绑在页面、Dart isolate 或 Flutter 插件实例的存活上。
+Flutter `ClientController` → `AndroidHostTransport` → MainActivity MethodChannel → `CoreRuntime` 单线程工作队列 → `ProxyService : VpnService` → 自建 JNI `libflvp_host.so` → `vp_app::App::start_with_tun_fd`。
 
-```mermaid
-flowchart LR
-  D[Flutter / Dart] --> M[MethodChannel]
-  M --> K[Kotlin ServiceController]
-  K --> V[VpnService / 原生状态机]
-  V --> J[自建 JNI / 串行工作线程]
-  J --> R[vp_core / Tokio]
-  R --> P[原生 protect 回调]
-  P --> V
-  V --> E[EventChannel 状态快照]
-  E --> D
-```
+服务与 Activity 位于同一应用进程。Activity/Flutter 控制器销毁不停止已有连接，重新附着先查询真实状态。native 进程崩溃会结束整个应用，Android 随进程死亡收回 VPN。服务使用 START_NOT_STICKY，暂不支持 always-on 或进程死亡后自动恢复；存活连接的物理网络恢复见下节。
 
-v1 可先采用同应用进程的服务，降低 Binder、FD 和跨进程数据库复杂度。Rust native crash 会杀掉整个进程，这是当前隔离边界；不能承诺 native crash 后 Flutter 仍存活。若改为 `:core` 独立进程，须重新设计 AIDL/Binder、ParcelFileDescriptor、死亡通知和存储所有权，不能通过 Intent 传一个整数 FD。
+## 授权与状态
 
-普通代理可复用原生核心控制器但不调用 Builder；VPN 模式只能由 VpnService 拥有。两个服务实例不能分别创建同一进程中的 vp_core 单例。
+首次连接先申请通知权限，再调用 VpnService.prepare。通知被拒不阻挡 VPN，VPN 被拒返回 VPN_PERMISSION_DENIED，保持宿主可重试。取消等待中的授权立即结束原请求；迟到的授权返回不会重启连接；旧对话框未关闭期间的新请求明确返回 VPN_PERMISSION_BUSY。
 
-## 2. 共享业务接口与 Android 映射（设计接口）
+MainActivity 只负责首次 start 的授权，不持有内核。CoreRuntime 的单调意图版本覆盖排队启动、apply 和 select，服务 epoch 排除旧实例的销毁回调。JNI 请求串行执行；取消通过独立 MethodChannel 入口直接撤销隧道，不等长启动请求返回。Dart 35 秒传输超时也发送取消，不能超时后后台悄悄连接。apply/select 只允许使用仍在接管的服务；通知停止或系统撤权后，它们不能重新 prepare/establish。
 
-共享 CoreBridge 语义与 Windows 一致，Android 在 platform adapter 中增加 `prepareVpn` 与设备能力。MethodChannel 命令包含 requestId、generation、expectedAppliedRevision、operation、snapshotRevision/hash；大配置通过私有快照文件定位，不通过平台通道反复传整份 YAML。
+连接只有在必需 mixed listener 的实际 SOCKS 握手、TUN 数据面任务、服务 descriptor 和 protect 会话均就绪后返回 running。服务每 2 秒检查 native 状态；数据面退出则释放隧道，UI 可读回错误。这个检查不代表公网节点健康测试，节点不通仍由测速/实际请求反馈。
 
-| Dart 业务操作 | 原生责任 |
-| --- | --- |
-| capabilities | 回传 coreBuildId、ABI、targetSdk、protect/FD/DNS 支持、可用规则、reload 分类 |
-| prepareVpn | Activity 负责用户授权结果，原生记录请求代际，不在后台偷偷弹授权 |
-| start / stop | 提交 desiredState，服务串行执行，最终由真实资源状态回执 |
-| applySnapshot | 校验 hash/根目录/权限，根据变更 reload 或 VPN rebuild |
-| select / stats / connections | native host 封装已验证 API；状态与累计流量可用 C ABI 查询 |
-| events | 服务发布 StateFlow 快照、序号和 generation；UI 重连先全量 queryStatus |
+## Builder 与配置
 
-错误至少包含 `VPN_PERMISSION_REQUIRED`、`VPN_REVOKED`、`FGS_START_REJECTED`、`TUN_ESTABLISH_FAILED`、`FD_HANDOFF_FAILED`、`SOCKET_PROTECT_FAILED`、`DNS_NOT_READY`、`CORE_START_FAILED`、`CONFIG_REJECTED`、`ROLLBACK_FAILED`。统一 code 是设计约定，不是上游错误常量。
+Android 编译使用专属运行策略：IPv4 地址 172.19.0.1/30、DNS 172.19.0.2、MTU 1500、路由 0.0.0.0/0，fake-IP 池 198.18.0.0/16。未启用 IPv6 地址族或 allowBypass，IPv6 由系统阻断，不能宣称支持 IPv6 转发。没有排除自身包、其他 UID 或使用进程级网络绑定。
 
-MethodChannel 只承载 UI 到原生控制命令；protect 回调必须由 Rust/JNI 直接调用原生服务，不能绕 Dart、等待页面或依赖主线程消息循环。
+订阅原始 TUN 字段保留；Android 不使用桌面 auto-route、Wintun、提权或物理网卡 DNS 修改。运行配置的 DNS 继承已支持的订阅 DNS 设置，未配置时使用客户端既有 TUN 默认上游。UDP/TCP 53 从 TUN 进入同一 vp_core fake-IP 逻辑。vp-app 的辅助 DNS 监听改为 127.0.0.1:0，避免在 Android 绑定 0.0.0.0:53；该注入不改变已验证快照的 SHA-256 身份。
 
-## 3. 真实上游 C ABI
+离线测速仍编译为无 TUN 配置，使用不监听的临时 App，不触发 VPN 授权。连接中 apply 复用同一系统接口并完整重启内核，失败可用原 FD 重建上一份配置；这是有短暂中断的回滚，不是无缝热重载。
 
-| 函数 | 实际语义与注意事项 |
-| --- | --- |
-| `int vp_init_logger(const char*)` | 进程内 Once 初始化；重复调用不改变已安装 subscriber，不是动态日志级别 API |
-| `char* vp_validate_config(const char*)` | NULL 表示通过，非空错误字符串须 vp_free_string；只执行 parse_and_validate |
-| `int vp_start(const char*, int tun_fd)` | UTF-8 YAML/JSON；fd≥0 注入 TUN，fd<0 不注入；同步阻塞装配；0 不保证必需 TUN/listener 已成功 |
-| `int vp_stop(void)` | 取走全局实例，runtime shutdown_timeout 600ms；无完整 FD/任务/路由释放回执 |
-| `int vp_reload(const char*)` | 同步调用 reload_with_text，使用启动时 Format/base_dir；不能据此重建 Builder 或更换 FD |
-| `int vp_is_running(void)` | 仅检查全局实例存在，不代表 VPN、网络或数据面健康 |
-| `void vp_get_stats(uint64_t*, uint64_t*)` | 累计上传/下载；未运行返回 0，跨代需重设速率基线 |
-| `char* vp_last_error(void)` | 全局错误槽的分配副本，可能被下一次调用清除/覆盖 |
-| `char* vp_version(void)` | 分配的版本字符串，调用方释放 |
-| `void vp_free_string(char*)` | 只用于上游返回的堆字符串；NULL 安全 |
+## 节点与订阅快速切换
 
-原始状态码：0 成功，-1 已运行，-2 参数无效，-3 配置/装配失败，-4 runtime 创建失败，-5 未运行。JNI 在同一串行工作线程调用命令并立即读取 last_error，复制为 JVM 字符串后释放；不得将错误指针保留给下次调用，也不得用 libc free 释放。
+可选能力 `liveSelection` 在契约 4 引入，当前仅 Android 声明。缺少该能力时沿用 apply。select 接收完整快照和 generation/revision 比较条件；验证配置只改变手动 select 组的成员顺序后，通过 vp_core Group.set_selected 修改选择。规则、节点参数、DNS、端口、自动策略组等变化均拒绝，不能借此绕过完整应用流程。
 
-所有 FFI 调用放专用 executor/coroutine dispatcher，避免主线程 ANR；上游持全局锁运行 start/reload/stop，不能假设 stats 一定瞬时返回。生命周期命令不得并发进入库，JNI 回调不可重入同一组 FFI 锁。`vp_start` 当前没有取消接口，stop 意图到来时先标记过期，待启动返回后立即清理，生产建议补充可取消启动。
+成功后保存新 revision/hash 与当前快照，generation、内核运行时、TUN、DNS 池和统计对象不重建。A002 取消已有非 DNS TUN 会话；旧 TCP 关闭后由应用重连，UDP 后续数据包重新选出口。界面点击时立即高亮请求的选择并标注“切换中”，内核成功后确认，失败恢复实际状态。“当前出口”和运行统计始终取已生效状态。切换不包含节点可用性探测，测速仍是独立操作。
 
-输入使用真实 UTF-8 C 字节缓冲和 NUL 结尾，拒绝文本中的嵌入 NUL。JNI 的 Modified UTF-8 与普通 UTF-8 不等价，不直接用 GetStringUTFChars 对任意非 BMP 文本冒充配置 UTF-8；建议传 UTF-8 ByteArray 或正确转码。返回字符串也需正确转为 JVM 字符串。
+订阅切换使用 apply 与失败回滚。停止旧运行时后同步刷出 vp_core fake-IP 映射，再构建新运行时，缓存中的 fake-IP 在相同池配置下可以继续反查。回滚采用最近一次成功选择的快照。配置资源预检失败会恢复原规则索引和活动订阅；磁盘发布失败保留事务记录，重新附着时按内核真实 revision/hash 恢复。
 
-上游没有现成 `Java_...` 导出、JNI_OnLoad、socket protect、日志订阅、UID/package、networkChanged 或 dataRoot 参数。JNI 封装和这些宿主能力必须自行实现。
+Dart 按节点/策略组合并未提交的请求，订阅切换取消旧订阅的待办；已经提交内核的操作完成后才执行最新请求。应用停止会取消排队切换及资源下载，并立即撤销平台隧道。节点切换不取消独立测速；订阅切换取消旧测速，旧结果不能写入新订阅。
 
-## 4. Manifest 与 Android 平台条件
+前端请求态与内核状态分开：订阅卡片和节点列表先展示目标订阅，后续节点/组选择与测速等待该订阅成功应用，失败则丢弃。旧操作回执不得覆盖新的请求态。启停点击立即更新按钮动画和“正在连接/停止”，允许取消启动或停止后再次请求连接；内核回执到达后立即通知界面，不等待事务文件提交。真实应用先渲染一帧再做同步配置工作；后台无帧时有上限等待。节点页复用未变化的行，避免状态轮询或选择时重建全部节点。
 
-1. 服务继承 android.net.VpnService，声明 `android.permission.BIND_VPN_SERVICE` 和 `android.net.VpnService` intent-filter；app 的 VPN 控制入口通过内部 Binder/显式 Intent 管理，不暴露无认证的控制 API。
-2. 声明 INTERNET、ACCESS_NETWORK_STATE、FOREGROUND_SERVICE；按真实使用类型声明 Android 14+ 对应 FGS 权限和类型。通知权限、通知渠道、停止动作和设置跳转需按系统版本处理；用户拒绝 POST_NOTIFICATIONS 不等于授予后台随意启动能力。
-3. Android 14+ 官方列出已配置 VPN 可满足 systemExempted 的适用条件（含 FOREGROUND_SERVICE_SYSTEM_EXEMPTED）；FlClash 的 specialUse 是另一种声明，需配权限、用途说明及发行渠道要求。**不照抄 specialUse、不无条件声明 systemExempted**，实现时按 targetSdk 和系统对 VPN 的识别条件选择，并验证首次授权启动及 always-on 启动。
-4. 从用户可见操作启动 startForegroundService，服务在系统时限内尽快 startForeground，必须先满足前台服务条件，再做耗时配置/核心启动；后台启动受系统限制，失败结构化返回。
-5. `VpnService.prepare(context)` 非空时由 Activity 走授权流程；返回成功后重新核对 intent revision。用户在等待授权时按停止，则迟到的授权结果不能再启动。
-6. always-on / lockdown 只在完成无 Flutter 冷启动、快照恢复、撤权和系统重启验收后启用。在此之前显式声明不支持 always-on，并隐藏对应产品承诺。
+## FD 所有权
 
-最小 SDK/targetSdk 作为构建决策记录，不从 `libvpcore.so` 文件名推断。建议优先 arm64-v8a 真机与 x86_64 模拟器；armeabi-v7a 只有完整链路测试后才发行。
+1. Builder.establish 返回的 ParcelFileDescriptor 由服务持有。
+2. beginVpn 同步复制为 Rust Session 的 OwnedFd；原始 FD 不 detach、不跨进程传整数。
+3. 每次内核装配复制一份临时 OwnedFd，局部补丁 A001 在 tun::Device 采用前再次复制；tun 0.8.14 Android Device 关闭自己拥有的副本。这样装配前失败、超时、回滚都不会误关已经复用的 descriptor。
+4. 取消设置原子标记、关闭 Session FD 并 abort 已附着的 TUN 数据面，服务关闭自己的 descriptor。装配中任务最多每 20ms 检查取消，运行时关闭回收最后的副本。
+5. 完整 native stop 后 endVpn 释放 JNI GlobalRef 和会话；旧 epoch 无权关闭新会话。停止、撤权、启动失败、超时与 onDestroy 共用此清理路径。
 
-## 5. VPN 启动顺序
+A001/A002 源码位于 `native/vendor/android-vpn`。A001 修补 vp-tun Android 的借用 FD 复制、TCP DNS 53 和数据面任务异常退出；A002 补齐选择变化时非 DNS TUN 会话的取消，并对其 ipstack 1.0.1 依赖补充 TCP 关闭时的 RST 与失效会话 ACK 应答。ipstack 副本仅用于 Android，其他 vp_core 依赖仍固定同一个上游提交。源码与许可来源见该目录 README。
 
-1. 用户连接意图进入原生仲裁器；读取私有有效 snapshot、能力、凭据与资源，不要求 Dart 在线。
-2. 完成 VPN prepare；明确拒绝、撤销、无 Activity 和待用户操作状态。
-3. 启动前台服务与通知，注册非 VPN 底层网络观察；检查 desiredState/generation。
-4. 初始化 JNI 和日志，注册**原生** socket protect、底层网络与必要 DNS 回调；此时还没有捕获默认流量。
-5. 使用不改变系统网络的严格 preflight：校验配置、资源、规则、必需节点、运行目录。普通 vp_validate_config 不足以完成这一步。
-6. 配置 Builder 的 address、route、DNS、MTU、按应用策略、会话名；调用 establish，null 或异常都算启动失败。
-7. 将 FD 按明确所有权契约交给 native；启动内核，等待 TUN 数据面、DNS、必需 listener 和 protect 路径的结构化 ready。
-8. 验证 VPN 内 DNS 和 TCP/UDP 数据面，提交 appliedRevision；更新前台通知与 UI Running。失败立即释放 VPN，不能保留系统已接管但无人读包的接口。
+## 出站防环路
 
-Android Builder 建立接口时即可能切换系统路由，不存在天然“数据面 ready 后才自动路由”的两阶段提交。严格预检和尽快 native ready 可缩小窗口，失败则立即撤销；不要把这个窗口写成零中断保证。
+vp_core 当前无统一 Android protect 回调。自建宿主在 Android 链接时使用 `--wrap=socket`，在 libflvp_host.so 内部覆盖静态链接依赖的 Internet socket 创建，包括 TCP、UDP、QUIC、DNS、DoH。创建后立即通过 JNI 直接调用服务 protectSocket → VpnService.protect；失败关闭该 socket 并返回 EPERM，不把未保护 socket 交给出站。回调不经过 Dart 或 UI 工作队列。
 
-## 6. FD 所有权：必须在修补层确定
+每个已 protect 的 socket 在交给出站前，通过 `android_setsocknetwork` 绑定当前物理 Network；断网或绑定失败时关闭 socket。libc 内部解析器创建 socket 不经过上述链接边界，所以同时包装 getaddrinfo，用 `android_getaddrinfofornetwork` 指定同一物理 Network；解析过程中网络 revision 改变则丢弃旧结果。不会 bindProcessToNetwork。JNI 名称和 protectSocket 由 ProGuard 规则保留。native 状态提供 protectedSockets/protectFailures、boundSockets/bindFailures、offlineSockets 及网络 handle/revision，用于验收而不记录目标、凭据或订阅。
 
-当前 `create_tun_device` 使用 `File::from_raw_fd(fd)`，一旦执行便获得关闭责任；但发生错误时可能在消费 FD 前返回，也可能消费后再失败，上层还可能吞掉 TUN 失败而返回 0。因此现有 vp_start 返回码**不足以判断 FD 是否已转移**。
+## 物理网络变化与恢复
 
-建议新桥接契约（设计接口）：JNI 传入 **borrowed FD**，Rust 入口首先 dup 成 owned FD 并统一 RAII；调用方只在入口返回后关闭自己的描述符。新入口承担所有成功/失败路径中 duplicate 的关闭责任。这样 JVM 的 ParcelFileDescriptor 与 Rust 各拥有一个不同 fd，避免双关、泄漏及 fd 复用误关。
+`NetworkMonitor` 随 VPN 服务注册 INTERNET + NOT_VPN 回调，保留回调提供的 capabilities/link properties，忽略已经 lost 的网络迟到属性。优先有验证的网络，同等条件优先 Wi-Fi、以太网、移动数据；相同条件维持当前网络。地址、路由或 DNS 改变也会产生新 revision，信号强度等噪声不重启内核。普通更新合并 150 ms，丢网立即处理；服务销毁注销回调。
 
-| 阶段 | Java/Kotlin | native |
-| --- | --- | --- |
-| establish 后 | 独占 ParcelFileDescriptor | 无所有权 |
-| borrowed handoff 中 | 保持原 FD 有效 | 入口立即 dup；失败时清理自己的 duplicate |
-| handoff 返回 | 关闭原 PFD；不能再用整数操作 native fd | 成功则独占 duplicate；失败全部释放 |
-| stop 完成 | 无残余 PFD | 取消包读写、等待任务完成、关闭 owned FD 并回执 |
+网络变化先同步更新 JNI 的 handle/revision 和 VpnService underlying networks，取消旧非 DNS TUN 会话及连接。没有物理网络时保留 VPN 接口与路由，界面/通知显示等待恢复，新 native socket 不会走错误网络。新网络到来后等待 180 ms，单工作队列调用 `recoverNetwork`：保留最近成功配置和系统 VPN FD，停止旧内核并刷出 fake-IP 池，再创建新 vp_core 运行时，刷新节点 DNS、解析缓存、连接池和协议后台任务。成功后 generation 增加，配置 revision/hash 保持；最多三次尝试，失败回传明确原因并收回服务。
 
-这是**需要新增的入口契约**，不能把建议 JNI 函数名冒充已有 vp_start。若原型直接调用现有 vp_start，必须跟踪内核修改明确消费边界；不能简单在异常分支 close(detachFd) 而冒险关闭已经转移或复用的 FD。
+契约 5 新增原生 `recovering` 状态，表示 VPN 用户意图仍开启、原生正在有限重试；并提供 `networkRecovery`（ready/waiting/recovering/failed）、networkRevision、networkHandle。界面显示等待/恢复动画，按钮始终可停止。它不表示公网节点已探测成功。节点选择与订阅操作按当前生效快照串行处理；自动恢复造成的 generation 变化仅在平台记录的连续区间、相同 appliedRevision 下允许重基，其他冲突照常拒绝。
 
-S10 当前使用 tokio::fs 包装 FD。Builder 默认非阻塞，而 tokio::fs 不等于专门的异步 TUN 包设备；直接复制 FlClash 的 `setBlocking(false)` 可能得到 EAGAIN/错误轮询。生产选用 native AsyncFd 或可取消阻塞读取的专用实现，验证每次读写 IP 包边界、短写、停止时唤醒和无任务残留；不能仅改 setBlocking(true) 就宣布解决。
+网络回调不修改显式启停意图。每次恢复/重试校验服务 epoch、网络 revision 与活动隧道，迟到完成不能覆盖新网络。应用停止、通知停止、撤权均先取消恢复并关闭 TUN；恢复过程中原生检查取消，下一次网络回调不能重建已停止的 VPN。不承诺已有 TCP 无损迁移。模拟器已验证短暂断网恢复；真实 Wi-Fi A/B 与 Wi-Fi/蜂窝互切仍需真机记录。
 
-## 7. socket protect 与底层网络：Android 发布阻塞项
+## 停止与边界
 
-注册 `protect(fd) → Boolean` 回调后，每一个内核自建外连 socket 必须在 connect/首次发包前调用，并检查成功；失败停止该连接并上报原因，不递归经 VPN 重试。
+应用内停止、通知栏停止、系统撤权和服务销毁都会关闭 TUN、取消启动、停止 native、回收 listener/后台任务并移除通知。停止后再次连接重新 prepare/establish；状态冲突时原生停止会先读真实 generation/revision，避免因旧 UI 状态漏停。
 
-覆盖范围必须包含：DIRECT TCP/UDP、代理节点 TCP/TLS、Hysteria/TUIC/QUIC endpoint、WireGuard、SS UDP、DNS UDP/TCP/DoT/DoH、ECH bootstrap、测速、健康检查、订阅下载（若仍由 native 发起）和所有重连路径。只修复 vp_transport::dial_tcp_multi 远远不够，协议内还直接创建 UDP/QUIC socket。
+Android 14+ 当前使用 specialUse 前台服务类型并声明 VPN 使用目的。manifest 加入 BIND_VPN_SERVICE 和 VpnService intent-filter，禁用 always-on。按应用代理、资源自动更新、原生崩溃隔离和更广协议验收不在此阶段扩展。
 
-Rust/Tokio 工作线程回调 JVM 时，JNI 保存 JavaVM 与 service 的受控 GlobalRef，按需 attach 当前线程，处理 Java exception、返回失败和服务代际；停止时先停止新回调，排空在途调用，再释放引用。禁止把某个线程的 JNIEnv 缓存给其他线程。
-
-`setUnderlyingNetworks` 是系统对底层网络的声明，不代替每 socket 的 protect 或绑定；`bindProcessToNetwork` 会影响全进程，也不能作为默认替代方案。底层 Network 可配合 `Network.bindSocket` 在合适顺序绑定具体 socket，必须验证协议库创建 endpoint 的方式。
-
-临时把自身 package 排除出 VPN 只能作为诊断性实验：它影响应用自身下载、测试与 lockdown 语义，不能代替完整 protect，也不能与“本应用流量必经 VPN”的功能承诺同时成立。
-
-## 8. DNS、FakeIP、地址族与 Builder
-
-运行配置必须显式 `tun.enable: true`、`tun.auto-route: false`；FD 仅通过 native 参数传递，不能写入可持久化 YAML。地址、MTU、FakeIP 范围由 DeviceSettings 与共享编译结果联合生成，Builder 与 native 使用同一值。
-
-当前上游 TUN 启动另开 `0.0.0.0:53` DNS listener，失败只 warn；Android 普通应用不能依赖成功绑定受限 53 端口，更不应把它暴露在所有网卡。TUN 内部的 UDP 53 劫持又使用独立 FakeIP 池和系统 resolver，与配置 DNS 路径不一致，必须合并。
-
-生产建议将 Builder 的 DNS 指向 VPN 内的虚拟 DNS 地址，由 TUN 包层直接拦截并交给共享 resolver + FakeIP pool，不开物理网卡 53 监听；处理 UDP 53，同时明确 TCP 53 和系统 Private DNS 的行为。bootstrap resolver 必须能通过已 protect 的底层 socket 访问，避免系统 DNS 再进入 VPN 的递归。
-
-IPv4 首发也需要定义 IPv6 处置：未支持时验证 Android 对未配置地址族的阻断行为，不调用 allowFamily(AF_INET6) 放行，不使用 allowBypass；不能仅设置 vp_core `ipv6:false` 就声称防绕过。提供 IPv6 模式前必须验证 addAddress/addRoute、AAAA、FakeIP/真实地址、UDP、代理协议端点及无旁路流量。
-
-按应用 VPN 的 allow/disallow 两种名单互斥；包不存在、卸载、工作资料和多用户分别诊断。名单由本机设置保存，变更需重新 establish；不要为绕过 protect 缺失而偷偷把自身加入排除名单。
-
-## 9. 状态机、恢复和 UI 重连
-
-```mermaid
-stateDiagram-v2
-  [*] --> Stopped
-  Stopped --> Preparing: 用户连接/合法系统恢复
-  Preparing --> AwaitingPermission: prepare 返回 Intent
-  AwaitingPermission --> Starting: 授权且意图有效
-  AwaitingPermission --> Stopped: 拒绝/停止
-  Preparing --> Starting: 权限已具备
-  Starting --> Running: native + VPN ready
-  Running --> Applying: 配置事务
-  Applying --> Running: 提交/回滚成功
-  Running --> Recovering: 底层网络变化
-  Recovering --> Running: 新网络已验证
-  Starting --> Stopping: 失败/停止
-  Running --> Stopping: stop/onRevoke
-  Applying --> Stopping: stop/不可恢复
-  Recovering --> Stopping: 停止/恢复耗尽
-  Stopping --> Stopped: native 和 VPN 已释放
-  Stopping --> Failed: 无法确认资源释放
-```
-
-原生保存 desiredState 和 intentRevision，StateFlow 显示实际状态。Activity 重建不重新 start；绑定后查询完整状态，再订阅事件。连接按钮、通知停止、快捷磁贴、权限结果、always-on 请求全部进入同一个仲裁器。
-
-`onRevoke` 立即使旧连接意图失效，停止并释放 VPN，不自动循环拉起权限页。`onDestroy` 只做最后兜底，正常关闭必须显式 stop；系统杀进程不会保证调用 onDestroy。进程死后旧 FD 已失效，恢复只能重新 establish，不能从磁盘读出上次 FD 整数复用。
-
-`onStartCommand(null)`、系统 always-on 冷启动、Flutter 不在时的初始化必须有明确行为。首发未完成 always-on 时不靠 START_STICKY 承诺保活；force-stop 后通常需要用户重新启动，不能写“自动保证恢复”。lockdown 的断网行为由系统策略控制，不能试图用失败直连规避。
-
-## 10. 网络切换、重载与停止
-
-观察具有 INTERNET + NOT_VPN 的网络及 LinkProperties，不能仅跟随“默认网络”而选回自己的 VPN。网络变化采用约 300–1000ms 去抖；使用最新有效网络，更新 underlying network、bootstrap DNS 和外连 socket 绑定。
-
-当前无 networkChanged/resetNetwork API，已有 QUIC/UDP 会话也不保证自动迁移。v1 用受控 core restart 或 VPN rebuild 恢复新网络，标记可能断开连接；待补齐连接池失效、DNS 刷新和底层 socket 工厂后再实现更平滑切换。无网络显示 waitingNetwork，不进行无界 CPU 自旋或每秒弹错。
-
-规则/节点热更新仍保持 `tun.enable=true`、同一 FD、同一 Builder 参数。注意 S6 初次 tun_fd 注入只改内存 cfg，原始 config_meta.text 未必包含 tun 段；后续文本若遗漏 tun，sync_tun_state 可能关闭 TUN。生成器必须保留显式 tun 配置，且 native reload 不得重新消费旧 FD。改变 MTU、地址、FakeIP、DNS、IPv6、应用名单时按保守策略重建 VPN。
-
-停止顺序：更新 stop 意图 → 停止新配置/网络恢复任务 → native 停止接入与外连 → 取消并等待 TUN/DNS/健康任务 → 关闭 native FD → 确认无活动 VPN 资源 → 注销 network callback / 释放 JNI 引用 → stopForeground / stopSelf → 发布 Stopped。异常导致无法确认 FD 释放时，不在同一实例上启动新 VPN；必要时终止独立 core 进程（若已采用隔离方案）并明确报告失败。
-
-停止不能在主线程阻塞；设计预算可与 Windows 对齐，启动 15 秒、普通命令 5 秒、停止 5 秒。上游 runtime 的 600ms timeout 不构成包 I/O 已全部退出的证据。
-
-## 11. 构建、存储与日志
-
-- 通过 `jniLibs/<abi>/libvpcore.so` 打包正确 ABI；自建 JNI 库另行链接 C ABI。固定 Rust/NDK/AGP、补丁和库摘要，不能只替换 so 而不更新能力清单。
-- Android 16 KB 页设备需检查 ELF LOAD 对齐、ZIP 对齐和所有第三方 so，按 [官方页大小说明](https://developer.android.com/guide/practices/page-sizes) 真机/模拟器验证；上游 cargo-ndk 默认流程不足以证明合规。
-- FFI 依赖 cwd，Android cwd 不能被当作 filesDir。v1 本地 provider 用绝对路径；完整 Geo 接入需要新增显式 dataRoot，禁止在共享进程通过 chdir 改全局目录。
-- 私有运行快照排除系统 Auto Backup 中的 token、临时文件和设备状态；凭据使用 Android Keystore 管理的密钥加密。锁屏前后、首次解锁前的 always-on 读取策略需单独设计。
-- 当前 logger 不是 Android logcat 订阅 SDK。JNI/Rust 添加受限的 tracing sink 或宿主日志环形缓冲；日志脱敏、限量、按页面订阅，不能把 native stdout 默认视为可靠可读通道。
-
-## 12. 发布验收矩阵
-
-| 类别 | 必须通过 |
-| --- | --- |
-| 系统 | 最低支持 API、Android 13 通知、Android 14+ FGS、目标 SDK 对应最新系统；至少 Pixel 与一种主流厂商真机 |
-| ABI | arm64 真机、x86_64 模拟器、16 KB 页；若发行 armv7 则另测 |
-| 权限 | 首次授权、拒绝、等待时停止、授权后立即撤销、其他 VPN 替换、后台启动被拒 |
-| 数据面 | DNS UDP/TCP、A/AAAA、FakeIP、一条 TCP/一种 UDP/QUIC 出站、DIRECT、测速；验证 protect 调用成功与无回环 |
-| FD | establish 失败、dup 失败、接管前/后启动失败、stop 超时、连续 100 次启停，无 fd/线程增长或误关复用 fd |
-| 生命周期 | 页面销毁/旋转、Flutter engine 重建、通知停止、进程强杀、系统服务重建、force-stop、合法 always-on 冷启动 |
-| 网络 | Wi-Fi ↔ 蜂窝、飞行模式、DNS 变化、无网络、休眠/Doze、IPv6-only/NAT64（若承诺支持） |
-| 配置 | start/apply/stop 交错，坏 provider、缺 Geo、监听失败、TUN 失败不得显示 Running，回滚到已验证快照 |
-| 长稳 | 24 小时、网络和节点多次切换；监控 wakelock、CPU、电量、RSS、FD、后台任务数量 |
-
-这些 Android 真机与打包测试尚未执行。当前完成的是源码调研和宿主侧可执行测试，见 [验证记录](verification.md)。
+上游限制仍保留：SS 原生 UDP 互通，以及 DIRECT 2.5 秒期限与 DNS 3 秒 fallback 冲突。UDP 能力还取决于订阅节点的协议及 udp 设置，不能把 VPN 数据面支持 UDP 等同于所有出站都支持。

@@ -16,7 +16,7 @@ struct Entry {
 
 fn entries() -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
-    let Some(base) = std::env::var_os("FLVP_APP_SUPPORT_DIR").map(PathBuf::from) else {
+    let Some(base) = crate::app_support_root() else {
         return Ok(out);
     };
     let dir = base.join("providers");

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 
 import 'core/bridge.dart';
@@ -11,6 +12,7 @@ import 'core/snapshot_store.dart';
 import 'core/transport.dart';
 import 'ui/app.dart';
 import 'ui/store/client_store.dart';
+import 'ui/store/action_feedback.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,7 +22,7 @@ Future<void> main() async {
       size: Size(1080, 720),
       minimumSize: Size(720, 520),
       center: true,
-      title: 'FLVPcore',
+      title: 'Floway',
       titleBarStyle: TitleBarStyle.hidden,
       windowButtonVisibility: false,
     );
@@ -29,16 +31,20 @@ Future<void> main() async {
       await windowManager.focus();
     });
   }
-  final support = await getApplicationSupportDirectory();
+  final applicationSupport = await getApplicationSupportDirectory();
+  final support = Directory(p.join(applicationSupport.path, 'vp_core'));
   final controller = ClientController(
     store: SnapshotStore(support),
     bridge: CoreBridge(
       Platform.isWindows
           ? WindowsHostTransport(supportDirectory: support.path)
-          : const AndroidHostTransport(),
+          : AndroidHostTransport(supportDirectory: support.path),
     ),
   );
-  final store = FlvpClientStore(controller);
+  final store = FlvpClientStore(
+    controller,
+    presentFeedback: presentActionFeedback,
+  );
   if (Platform.isWindows) await windowManager.setPreventClose(true);
   runApp(_ClientRuntime(store: store, controller: controller));
 }

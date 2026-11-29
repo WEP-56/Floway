@@ -127,17 +127,13 @@ pub fn parse_dump(text: &str) -> Vec<AdapterDns> {
 pub fn needs_hijack(adapters: &[AdapterDns]) -> Vec<AdapterDns> {
     adapters
         .iter()
-        .filter(|adapter| {
-            !(adapter.servers.len() == 1 && adapter.servers[0] == HIJACK_DNS)
-        })
+        .filter(|adapter| !(adapter.servers.len() == 1 && adapter.servers[0] == HIJACK_DNS))
         .cloned()
         .collect()
 }
 
 fn set_script(adapters: &[AdapterDns]) -> String {
-    let mut script = String::from(
-        "$ErrorActionPreference = 'Stop'\n$failed = @()\n",
-    );
+    let mut script = String::from("$ErrorActionPreference = 'Stop'\n$failed = @()\n");
     for adapter in adapters {
         let alias = adapter.alias.replace('\'', "''");
         script.push_str(&format!(
@@ -155,9 +151,7 @@ fn set_script(adapters: &[AdapterDns]) -> String {
 }
 
 fn restore_script(adapters: &[AdapterDns]) -> String {
-    let mut script = String::from(
-        "$ErrorActionPreference = 'Stop'\n$failed = @()\n",
-    );
+    let mut script = String::from("$ErrorActionPreference = 'Stop'\n$failed = @()\n");
     for adapter in adapters {
         let alias = adapter.alias.replace('\'', "''");
         if adapter.servers.is_empty() {
@@ -197,9 +191,7 @@ pub fn enable(root: &Path) -> Result<Vec<AdapterDns>, String> {
         let current = parse_dump(&run_script(&dump_script())?);
         let still_hijacked = existing.before.iter().any(|before| {
             current.iter().any(|now| {
-                now.alias == before.alias
-                    && now.servers.len() == 1
-                    && now.servers[0] == HIJACK_DNS
+                now.alias == before.alias && now.servers.len() == 1 && now.servers[0] == HIJACK_DNS
             })
         });
         if still_hijacked {
@@ -249,9 +241,7 @@ pub fn restore(root: &Path) -> Result<bool, String> {
             current
                 .iter()
                 .find(|now| now.alias == before.alias)
-                .is_some_and(|now| {
-                    now.servers.len() == 1 && now.servers[0] == HIJACK_DNS
-                })
+                .is_some_and(|now| now.servers.len() == 1 && now.servers[0] == HIJACK_DNS)
         })
         .cloned()
         .collect();
@@ -285,9 +275,18 @@ mod tests {
     #[test]
     fn already_hijacked_adapters_are_skipped() {
         let adapters = vec![
-            AdapterDns { alias: "WLAN".into(), servers: vec!["192.168.1.1".into()] },
-            AdapterDns { alias: "已接管".into(), servers: vec![HIJACK_DNS.into()] },
-            AdapterDns { alias: "双上游".into(), servers: vec![HIJACK_DNS.into(), "8.8.8.8".into()] },
+            AdapterDns {
+                alias: "WLAN".into(),
+                servers: vec!["192.168.1.1".into()],
+            },
+            AdapterDns {
+                alias: "已接管".into(),
+                servers: vec![HIJACK_DNS.into()],
+            },
+            AdapterDns {
+                alias: "双上游".into(),
+                servers: vec![HIJACK_DNS.into(), "8.8.8.8".into()],
+            },
         ];
         let targets = needs_hijack(&adapters);
         assert_eq!(targets.len(), 2, "只有已经完全是 127.0.0.1 的才跳过");
@@ -298,11 +297,20 @@ mod tests {
     #[test]
     fn restore_script_resets_dhcp_adapters_instead_of_clearing() {
         let script = restore_script(&[
-            AdapterDns { alias: "WLAN".into(), servers: vec![] },
-            AdapterDns { alias: "以太网".into(), servers: vec!["10.0.0.1".into()] },
+            AdapterDns {
+                alias: "WLAN".into(),
+                servers: vec![],
+            },
+            AdapterDns {
+                alias: "以太网".into(),
+                servers: vec!["10.0.0.1".into()],
+            },
         ]);
         assert!(script.contains("-ResetServerAddresses"), "{script}");
-        assert!(script.contains("-ServerAddresses @('10.0.0.1')"), "{script}");
+        assert!(
+            script.contains("-ServerAddresses @('10.0.0.1')"),
+            "{script}"
+        );
         assert!(script.contains("Clear-DnsClientCache"), "{script}");
     }
 

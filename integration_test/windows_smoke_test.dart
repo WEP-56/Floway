@@ -5,13 +5,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:flvpcore/core/bridge.dart';
-import 'package:flvpcore/core/controller.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
-import 'package:flvpcore/core/transport.dart';
-import 'package:flvpcore/ui/app.dart';
-import 'package:flvpcore/ui/store/client_store.dart';
-import 'package:flvpcore/ui/store/models.dart';
+import 'package:floway/core/bridge.dart';
+import 'package:floway/core/controller.dart';
+import 'package:floway/core/snapshot_store.dart';
+import 'package:floway/core/transport.dart';
+import 'package:floway/ui/app.dart';
+import 'package:floway/ui/store/client_store.dart';
+import 'package:floway/ui/store/models.dart';
 
 import 'capture.dart';
 

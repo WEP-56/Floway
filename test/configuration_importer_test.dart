@@ -2,13 +2,89 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/configuration_importer.dart';
-import 'package:flvpcore/core/configuration_library.dart';
-import 'package:flvpcore/core/profile.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/configuration_importer.dart';
+import 'package:floway/core/configuration_library.dart';
+import 'package:floway/core/profile.dart';
 
 void main() {
   const importer = ConfigurationImporter();
+  test('Unicode domain rules compile as Punycode without changing targets, order or keywords', () async {
+    final text = await File('test/fixtures/subscriptions/unicode-domains.yaml')
+        .readAsString();
+    final profile = importer.parse(text, name: '国际化域名');
+    final compiled = const ConfigCompiler(allowTun: false).compile(
+      profile,
+      mixedPort: 17890,
+      selectedNodeId: profile.nodes.first.id,
+    );
+    final groupName = profile.groups.single.coreName;
+    expect(jsonDecode(compiled.text)['rules'], [
+      'DOMAIN-SUFFIX,xn--fsqu00a.xn--0zwm56d,REJECT',
+      'DOMAIN,xn--zfr188b.xn--fsqu00a.xn--0zwm56d,$groupName',
+      'DOMAIN-SUFFIX,xn--bcher-kva.example,DIRECT',
+      'DOMAIN-KEYWORD,中文,$groupName',
+      'DOMAIN-SUFFIX,xn--fsqu00a.xn--0zwm56d,DIRECT',
+      'MATCH,$groupName',
+    ]);
+  });
+  test('Unicode domains normalize composition and dot separators, and invalid rules have a safe location', () {
+    String document(String value) => jsonEncode({
+      'proxies': [
+        {
+          'name': 'node',
+          'type': 'http',
+          'server': 'example.test',
+          'port': 8080,
+        },
+      ],
+      'rules': ['DOMAIN-SUFFIX,$value,REJECT', 'MATCH,node'],
+    });
+    for (final value in [
+      'BÜCHER.example',
+      'BU\u0308CHER.example',
+      'bücher\u3002example',
+      'bücher\uFF0Eexample',
+      'bücher\uFF61example',
+    ]) {
+      expect(
+        importer
+            .parse(document(value), name: 'normalization')
+            .rules
+            .single
+            .value,
+        'xn--bcher-kva.example',
+      );
+    }
+    for (final value in [
+      '例子..test',
+      '-例子.test',
+      '例子-.test',
+      '例子/test',
+      '例\u200B子.test',
+      '\u0308例子.test',
+      '${'例' * 60}.test',
+      '中文@private-token.test',
+    ]) {
+      expect(
+        () => importer.parse(document(value), name: 'invalid'),
+        throwsA(
+          isA<ConfigurationException>()
+              .having(
+                (e) => e.message,
+                'location',
+                startsWith('第 1 条 DOMAIN-SUFFIX 规则：'),
+              )
+              .having(
+                (e) => e.message,
+                'redacted',
+                isNot(contains('private-token')),
+              ),
+        ),
+        reason: 'Invalid Unicode domain must fail: $value',
+      );
+    }
+  });
   test(
     'real YAML and URI fixtures compile with an explicit proxy default',
     () async {
@@ -74,10 +150,8 @@ void main() {
       }
     },
   );
-  test(
-    '真实订阅风格里的未知字段逐项警告而不是整份失败',
-    () async {
-      const text = '''
+  test('真实订阅风格里的未知字段逐项警告而不是整份失败', () async {
+    const text = '''
 mixed-port: 7890
 mode: Rule
 log-level: info
@@ -101,24 +175,20 @@ rules:
 rule-providers:
   ads: {type: http, behavior: domain, url: 'https://example.test/ads.txt', path: ./ads.txt}
 ''';
-      final warnings = <String>[];
-      final profile = importer.parse(text, name: '容忍', warnings: warnings);
-      expect(profile.nodes, isNotEmpty);
-      expect(warnings, isNotEmpty);
-      for (final warning in warnings) {
-        expect(warning, isNot(contains('private')));
-      }
-      final duplicated = importer.parse(
-        'http://example.test:8080#same\nhttp://example.test:8080#same',
-        name: '重复名称',
-      );
-      expect(duplicated.nodes.length, 2);
-      expect(
-        duplicated.nodes.map((node) => node.displayName).toSet().length,
-        2,
-      );
-    },
-  );
+    final warnings = <String>[];
+    final profile = importer.parse(text, name: '容忍', warnings: warnings);
+    expect(profile.nodes, isNotEmpty);
+    expect(warnings, isNotEmpty);
+    for (final warning in warnings) {
+      expect(warning, isNot(contains('private')));
+    }
+    final duplicated = importer.parse(
+      'http://example.test:8080#same\nhttp://example.test:8080#same',
+      name: '重复名称',
+    );
+    expect(duplicated.nodes.length, 2);
+    expect(duplicated.nodes.map((node) => node.displayName).toSet().length, 2);
+  });
   test(
     'refresh matches endpoint identity not names; removed selection fails',
     () {

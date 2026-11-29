@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flvpcore/core/compiler.dart';
-import 'package:flvpcore/core/profile.dart';
-import 'package:flvpcore/core/snapshot_store.dart';
+import 'package:floway/core/compiler.dart';
+import 'package:floway/core/profile.dart';
+import 'package:floway/core/snapshot_store.dart';
 
 const nodeId = '97bf1420-1849-4963-96c8-d836aa75a5c5';
 const ruleId = '77bf1420-1849-4963-96c8-d836aa75a5c5';

@@ -75,10 +75,7 @@ class _SparklinePainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [
-            color.withValues(alpha: 0.26),
-            color.withValues(alpha: 0),
-          ],
+          colors: [color.withValues(alpha: 0.26), color.withValues(alpha: 0)],
         ).createShader(area.getBounds()),
     );
     canvas.drawPath(
@@ -153,6 +150,25 @@ class FlvpLatencyBadge extends StatelessWidget {
           testing ? '测试中' : '—',
           style: flvpText(12.5, color: colors.ink3),
         ),
+      );
+    }
+    // 上游用负数表示没测出来：-1 是超时，其余是失败，都不该显示成正常延迟。
+    if (value < 0) {
+      final tone = value == -1 ? colors.warn : colors.err;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: tone),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '失败',
+            style: flvpText(12.5, weight: FontWeight.w600, color: tone),
+          ),
+        ],
       );
     }
     final tone = value < 100
@@ -479,8 +495,6 @@ class _FlvpSpinState extends State<FlvpSpin>
   }
 
   @override
-  Widget build(BuildContext context) => RotationTransition(
-    turns: _controller,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) =>
+      RotationTransition(turns: _controller, child: widget.child);
 }

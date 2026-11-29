@@ -4,6 +4,7 @@
 //! DNS 不做系统级改写（内核只在 TUN 内劫持报文），因此事务日志只覆盖路由。
 
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,7 @@ pub fn pending(root: &Path) -> Option<Record> {
 }
 
 /// 计算 IPv4 网络地址。
+#[cfg(any(windows, test))]
 pub fn network_of(address: &str, netmask: &str) -> Option<String> {
     let addr: u32 = ipv4(address)?;
     let mask: u32 = ipv4(netmask)?;
@@ -61,6 +63,7 @@ pub fn network_of(address: &str, netmask: &str) -> Option<String> {
     ))
 }
 
+#[cfg(any(windows, test))]
 fn ipv4(text: &str) -> Option<u32> {
     let parts: Vec<&str> = text.split('.').collect();
     if parts.len() != 4 {
@@ -124,8 +127,14 @@ mod tests {
 
     #[test]
     fn network_address_uses_mask() {
-        assert_eq!(network_of("198.18.0.1", "255.255.0.0").as_deref(), Some("198.18.0.0"));
-        assert_eq!(network_of("10.1.2.3", "255.255.255.0").as_deref(), Some("10.1.2.0"));
+        assert_eq!(
+            network_of("198.18.0.1", "255.255.0.0").as_deref(),
+            Some("198.18.0.0")
+        );
+        assert_eq!(
+            network_of("10.1.2.3", "255.255.255.0").as_deref(),
+            Some("10.1.2.0")
+        );
         assert_eq!(network_of("bad", "255.0.0.0"), None);
     }
 

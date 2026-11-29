@@ -115,6 +115,7 @@ class _SubCardState extends State<_SubCard> {
   final LayerLink _link = LayerLink();
   OverlayEntry? _menu;
   bool _updating = false;
+  bool _warningsExpanded = false;
 
   @override
   void dispose() {
@@ -158,7 +159,7 @@ class _SubCardState extends State<_SubCard> {
         danger: false,
         run: () => store.notify('编辑订阅暂未开放'),
       ),
-      if (!sub.active)
+      if (store.canRemoveSub(sub.id))
         (
           icon: 'Trash2',
           label: '删除',
@@ -286,7 +287,7 @@ class _SubCardState extends State<_SubCard> {
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                '使用中',
+                                sub.pending ? '切换中…' : '使用中',
                                 style: flvpText(
                                   11,
                                   weight: FontWeight.w600,
@@ -326,6 +327,31 @@ class _SubCardState extends State<_SubCard> {
               ),
             ],
           ),
+          if (sub.nodeCount > 0) ...[
+            const SizedBox(height: 12),
+            Text('${sub.nodeCount} 个可用节点', style: metaStyle),
+          ],
+          if (sub.warnings.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FlvpButton(
+                variant: FlvpButtonVariant.text,
+                size: FlvpControlSize.sm,
+                label: _warningsExpanded
+                    ? '收起兼容提示'
+                    : '${sub.warnings.length} 项兼容提示',
+                onPressed: () =>
+                    setState(() => _warningsExpanded = !_warningsExpanded),
+              ),
+            ),
+            if (_warningsExpanded)
+              for (final warning in sub.warnings)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(warning, style: flvpText(12, color: colors.warn)),
+                ),
+          ],
           if (sub.hasQuota) ...[
             const SizedBox(height: 16),
             Row(
@@ -387,10 +413,7 @@ class _SubCardState extends State<_SubCard> {
             ),
           ] else ...[
             const SizedBox(height: 16),
-            Text(
-              sub.remote ? '未提供流量 / 到期信息' : '本地配置 · 无订阅额度',
-              style: metaStyle,
-            ),
+            Text(sub.remote ? '未提供流量额度' : '本地配置 · 无订阅额度', style: metaStyle),
           ],
           const SizedBox(height: 14),
           Row(

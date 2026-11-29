@@ -9,6 +9,13 @@ windows/core/*.exe
 android/app/src/main/jniLibs/
 tools/__pycache__/
 .artifacts/
+# Artifacts left by the mihomo branch when switching in the same checkout.
+/core/
+/libclash/
+/services/
+/.verify/icon_on_dark.png
+/.verify/installer/
+/.verify/release/
 
 # Flutter project.
 # Miscellaneous
@@ -56,6 +63,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.kotlin/
 
 # Widget Preview related
 .widget_preview/

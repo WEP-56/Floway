@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flvpcore/core/elevated_host.dart';
-import 'package:flvpcore/core/transport.dart';
+import 'package:floway/core/elevated_host.dart';
+import 'package:floway/core/transport.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 按帮助进程的真实协议应答：先校验 hello+token，再逐行回包。
@@ -31,7 +31,13 @@ Future<ServerSocket> _startFakeHelper({
                   value['operation'] == 'hello' && value['token'] == token;
               authed = ok;
               socket.write(
-                '${jsonEncode(ok ? {'ok': true, 'result': {'helper': true}} : {'ok': false, 'error': {'code': 'HELPER_UNAUTHORIZED'}})}\n',
+                '${jsonEncode(ok ? {
+                        'ok': true,
+                        'result': {'helper': true},
+                      } : {
+                        'ok': false,
+                        'error': {'code': 'HELPER_UNAUTHORIZED'},
+                      })}\n',
               );
               return;
             }
@@ -70,10 +76,16 @@ void main() {
   test('握手之后并发请求各自拿到自己的响应', () async {
     final server = await _startFakeHelper(
       token: 't',
-      respond: (operation, req) =>
-          jsonEncode({'requestId': req['requestId'], 'ok': true, 'result': operation}),
+      respond: (operation, req) => jsonEncode({
+        'requestId': req['requestId'],
+        'ok': true,
+        'result': operation,
+      }),
     );
-    final transport = ElevatedHostTransport(port: server.port, helperToken: 't');
+    final transport = ElevatedHostTransport(
+      port: server.port,
+      helperToken: 't',
+    );
     // 并发是真实场景：状态轮询与用户操作用同一条连接。
     final responses = await Future.wait([
       transport.request({'requestId': 'r1', 'operation': 'capabilities'}),
@@ -81,7 +93,11 @@ void main() {
       transport.request({'requestId': 'r3', 'operation': 'start'}),
     ]);
     expect(responses.map((r) => r['requestId']), ['r1', 'r2', 'r3']);
-    expect(responses.map((r) => r['result']), ['capabilities', 'status', 'start']);
+    expect(responses.map((r) => r['result']), [
+      'capabilities',
+      'status',
+      'start',
+    ]);
     await transport.close();
     await server.close();
   });
